@@ -1,0 +1,131 @@
+import { z } from "zod";
+import { applyClarification, deriveAnalysis, initialSnapshot, type AnalysisSnapshot } from "../analysis";
+import {
+  clarificationInputSchema, MAX_ANSWER, MAX_CLARIFICATIONS, MAX_REQUEST, projectRequestSchema, type Source,
+} from "../models";
+import { AppError } from "./errors";
+import { extractionMessages } from "./prompt";
+import { configuredProvider, extractWithRetry, type ModelProvider } from "./provider";
+import { openState, sealState } from "./state";
+
+const maxBytes = 336_000;
+const uncacheable = { "Cache-Control": "no-store" };
+
+function makeLocalLimiter(limit = 12, windowMs = 60_000) {
+  const entries = new Map<string, { count: number; until: number }>();
+  return (key: string, now = Date.now()) => {
+    for (const [entryKey, entry] of entries) if (entry.until <= now) entries.delete(entryKey);
+    const current = entries.get(key);
+    if (current) {
+      current.count += 1;
+      return current.count <= limit;
+    }
+    if (entries.size >= 2048) return false;
+    entries.set(key, { count: 1, until: now + windowMs });
+    return true;
+  };
+}
+
+const withinIpLimit = makeLocalLimiter();
+const withinProcessLimit = makeLocalLimiter(90);
+const invalidJson = () => new AppError("invalid_json", 400, "Send a valid JSON request.");
+const tooLarge = () => new AppError("body_too_large", 413, "This submission is too large.");
+
+async function parseBody(request: Request, cap: number) {
+  if (request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
+    throw new AppError("unsupported_media_type", 415, "Send the request as JSON.");
+  }
+  if (Number(request.headers.get("content-length")) > cap) throw tooLarge();
+  const reader = request.body?.getReader();
+  if (!reader) throw invalidJson();
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let size = 0;
+  let body = "";
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > cap) throw tooLarge();
+      body += decoder.decode(value, { stream: true });
+    }
+    return JSON.parse(body + decoder.decode()) as unknown;
+  } catch (error) {
+    void reader.cancel().catch(() => undefined);
+    if (error instanceof AppError) throw error;
+    throw invalidJson();
+  }
+}
+
+function validated<T>(schema: z.ZodType<T>, value: unknown, message: string) {
+  const parsed = schema.safeParse(value);
+  if (!parsed.success) throw new AppError("validation_failed", 400, message);
+  return parsed.data;
+}
+
+function guard(request: Request) {
+  const site = request.headers.get("sec-fetch-site");
+  if (site === "cross-site") throw new AppError("cross_site_request", 403, "Use the BriefReady workspace to send this request.");
+  // Vercel injects this header. Outside Vercel, use a shared anonymous bucket.
+  const key = process.env.VERCEL === "1" ? request.headers.get("x-vercel-forwarded-for")?.slice(0, 128) ?? "anonymous" : "anonymous";
+  if (!withinIpLimit(key) || !withinProcessLimit("all")) {
+    throw new AppError("too_many_requests", 429, "Too many requests in a short period. Wait a minute and retry.", true);
+  }
+}
+
+function secret() {
+  const value = process.env.BRIEFREADY_STATE_SECRET?.trim() || process.env.OPENAI_API_KEY?.trim();
+  if (!value) throw new AppError("provider_unconfigured", 503, "Live analysis is unavailable. The site owner must configure an AI provider.");
+  return value;
+}
+
+interface Dependencies {
+  provider: () => ModelProvider;
+  secret: () => string;
+  guard: (request: Request) => void;
+  timeouts?: { firstTimeout: number; retryTimeout: number };
+}
+
+const live: Dependencies = { provider: configuredProvider, secret, guard };
+
+export function createApi(dependencies: Dependencies = live) {
+  function route(action: (request: Request) => Promise<AnalysisSnapshot>) {
+    return async (request: Request) => {
+      try {
+        dependencies.guard(request);
+        const snapshot = await action(request);
+        const state = sealState(snapshot, dependencies.secret());
+        if (state.length > 320_000) throw new AppError("analysis_too_large", 422, "This analysis has too many details. Try a more focused request.");
+        return Response.json(deriveAnalysis(snapshot, state), { headers: uncacheable });
+      } catch (error) {
+        const failure = error instanceof AppError ? error : new AppError("unexpected", 500, "BriefReady could not finish this analysis. Try again.", true);
+        return Response.json({ error: { code: failure.code, message: failure.message, retryable: failure.retryable } },
+          { status: failure.status, headers: { ...uncacheable, ...(failure.status === 429 ? { "Retry-After": "60" } : {}) } });
+      }
+    };
+  }
+
+  return {
+    analyse: route(async (request) => {
+      const input = validated(projectRequestSchema, await parseBody(request, 80_000), `Enter a project request between 1 and ${MAX_REQUEST.toLocaleString("en")} characters.`);
+      const source: Source = { id: "request", kind: "request", text: input.request, questionId: null };
+      const output = await extractWithRetry(dependencies.provider(), extractionMessages([source]), request.signal, dependencies.timeouts);
+      if (!output.isProjectRequest) throw new AppError("not_a_project", 422, "This text does not appear to describe a project. Paste a client request and try again.");
+      if (!output.decisions.length) throw new AppError("no_decisions", 422, "The request did not provide enough context to identify project decisions. Add more detail.");
+      return initialSnapshot(output, source);
+    }),
+    clarify: route(async (request) => {
+      const input = validated(clarificationInputSchema, await parseBody(request, maxBytes), `Enter a client answer between 1 and ${MAX_ANSWER.toLocaleString("en")} characters.`);
+      const prior = openState(input.state, dependencies.secret());
+      const question = deriveAnalysis(prior).questions.find(({ id, status }) => id === input.questionId && status === "open");
+      if (!question) throw new AppError("question_unavailable", 409, "This question is no longer open. Choose an unresolved question.");
+      if (prior.clarifications.length >= MAX_CLARIFICATIONS) throw new AppError("clarification_limit", 422, "This session has reached its clarification limit. Export the brief before starting a new analysis.");
+      const targetKey = prior.requirements.find(({ id }) => id === question.requirementId)!.key;
+      const source: Source = { id: `answer-${prior.clarifications.length + 1}`, kind: "clarification", questionId: question.id, text: input.answer };
+      const messages = extractionMessages([...prior.sources, source], { prior: prior.requirements, targetKey, question: question.text });
+      const output = await extractWithRetry(dependencies.provider(), messages, request.signal, dependencies.timeouts);
+      if (!output.isProjectRequest) throw new AppError("unrelated_answer", 422, "This answer could not be connected to the project. Check the answer and try again.");
+      return applyClarification(prior, output, source, question);
+    }),
+  };
+}

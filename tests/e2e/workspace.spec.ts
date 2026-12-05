@@ -1,0 +1,128 @@
+import { expect, test, type Page } from "@playwright/test";
+import { createApi } from "../../lib/server/api";
+import { AppError } from "../../lib/server/errors";
+import { demoRequest, launchAnswer, launchExtraction, websiteExtraction } from "../fixtures";
+
+async function fixtureProvider(page: Page, failFirst = false) {
+  let calls = 0;
+  const api = createApi({
+    secret: () => "playwright-test-secret",
+    guard: () => {},
+    provider: () => ({ extract: async (messages) => {
+      calls += 1;
+      if (failFirst && calls === 1) throw new AppError("provider_failure", 502, "The analysis provider is temporarily unavailable.");
+      return JSON.parse(messages[1].content).clarificationContext ? launchExtraction : websiteExtraction;
+    } }),
+  });
+  for (const endpoint of ["analyse", "clarify"] as const) {
+    await page.route(`**/api/${endpoint}`, async (route) => {
+      const browserRequest = route.request();
+      const response = await api[endpoint](new Request(browserRequest.url(), {
+        method: "POST", body: browserRequest.postData(), headers: { "Content-Type": "application/json" },
+      }));
+      await route.fulfill({ status: response.status, contentType: "application/json", body: await response.text() });
+    });
+  }
+}
+
+async function analyse(page: Page) {
+  await page.goto("/workspace");
+  await page.getByLabel("Client request", { exact: true }).fill(demoRequest);
+  await page.getByRole("button", { name: "Analyse Request" }).click();
+  await expect(page.getByRole("heading", { name: "Requirements", exact: true })).toBeVisible();
+}
+
+test("landing, intake, classifications, highlighting and checklist", async ({ page }) => {
+  await fixtureProvider(page);
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Start with a clear brief." })).toBeVisible();
+  await expect(page.getByText("EXAMPLE ANALYSIS")).toBeVisible();
+  await page.getByRole("link", { name: "Analyse a Request" }).click();
+  await expect(page).toHaveURL(/\/workspace$/);
+  await page.getByRole("button", { name: "Graphic design" }).click();
+  await expect(page.getByLabel("Client request", { exact: true })).toHaveValue(/brand sheet/);
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
+  await page.getByRole("button", { name: "Analyse Request" }).click();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("Enter a client request");
+  await analyse(page);
+  for (const status of ["confirmed", "unclear", "missing"]) {
+    await expect(page.getByRole("region", { name: `${status} requirements` })).toBeVisible();
+  }
+  await page.getByRole("button", { name: /five-page website.*Original request/ }).click();
+  await expect(page.locator("#source-pane mark")).toHaveText("five-page website");
+  await expect(page.getByLabel("Source content")).toHaveText(demoRequest);
+  await page.getByRole("button", { name: "Checklist", exact: true }).click();
+  const checkbox = page.getByRole("checkbox", { name: "five-page website" });
+  await checkbox.check();
+  await page.getByRole("button", { name: "Scope risks", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Timeline · Launch deadline" })).toBeVisible();
+  await page.getByRole("button", { name: "Checklist", exact: true }).click();
+  await expect(checkbox).toBeChecked();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+});
+
+test("clarification preserves manual edits, updates source and exports a brief", async ({ page }) => {
+  await fixtureProvider(page);
+  await analyse(page);
+  await expect(page.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "50");
+  await page.getByRole("button", { name: "Edit brief" }).click();
+  const editor = page.getByRole("textbox", { name: "Brief Markdown" });
+  await editor.fill("# My working brief");
+  await page.getByRole("button", { name: "Questions", exact: true }).click();
+  const deadline = page.locator("article.question").filter({ hasText: "What date should the website launch?" });
+  await deadline.getByRole("button", { name: "Add client answer" }).click();
+  await page.getByLabel("Client answer", { exact: true }).fill(launchAnswer);
+  await page.getByRole("button", { name: "Update brief" }).click();
+  await expect(deadline.getByText("Resolved", { exact: true })).toBeVisible();
+  await expect(page.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "80");
+  await page.getByRole("button", { name: "Requirements", exact: true }).click();
+  await page.getByRole("button", { name: /launch on 15 January 2027.*Client answer 1/ }).click();
+  await expect(page.locator("#source-pane mark")).toHaveText("launch on 15 January 2027");
+  await expect(page.getByRole("combobox", { name: "Source" })).toHaveValue("answer-1");
+  await page.getByRole("button", { name: "Edit brief" }).click();
+  await expect(editor).toHaveValue("# My working brief");
+  await expect(page.getByText(/Updated draft available/)).toBeVisible();
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await page.getByRole("button", { name: "Reset to generated draft" }).click();
+  await expect(editor).toHaveValue("# My working brief");
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Reset to generated draft" }).click();
+  await expect(editor).toHaveValue(/15 January 2027/);
+  const downloaded = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download Markdown" }).click();
+  expect((await downloaded).suggestedFilename()).toBe("briefready-project-brief.md");
+  await page.emulateMedia({ media: "print" });
+  await expect(page.locator(".print-brief")).toBeVisible();
+  await expect(page.locator(".print-brief")).toContainText("15 January 2027");
+  await expect(page.getByLabel("Client request", { exact: true })).toBeHidden();
+});
+
+test("recovers from a provider error without losing the input", async ({ page }) => {
+  await fixtureProvider(page, true);
+  await page.goto("/workspace");
+  await page.getByLabel("Client request", { exact: true }).fill(demoRequest);
+  await page.getByRole("button", { name: "Analyse Request" }).click();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("temporarily unavailable");
+  await expect(page.getByLabel("Client request", { exact: true })).toHaveValue(demoRequest);
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Requirements", exact: true })).toBeVisible();
+});
+
+test("copies brief, checklist and client questions with clipboard permission", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await fixtureProvider(page);
+  await analyse(page);
+  await page.getByRole("button", { name: "Edit brief" }).click();
+  await page.getByRole("button", { name: "Copy brief" }).click();
+  await expect(page.getByRole("status")).toContainText("Brief copied");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("## Project overview");
+  await page.getByRole("button", { name: "Questions", exact: true }).click();
+  await page.getByRole("button", { name: "Copy open questions" }).click();
+  await expect(page.getByRole("status")).toContainText("Client message copied");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("What date should the website launch?");
+  await page.getByRole("button", { name: "Checklist", exact: true }).click();
+  await page.getByRole("checkbox", { name: "five-page website" }).check();
+  await page.getByRole("button", { name: "Copy checklist" }).click();
+  await expect(page.getByRole("status")).toContainText("Checklist copied");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("- [x] five-page website");
+});
