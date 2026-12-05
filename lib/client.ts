@@ -10,7 +10,13 @@ export async function submitAnalysis(
     signal: AbortSignal.any([signal, AbortSignal.timeout(45_000)]),
   });
   const data = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(data?.error?.message ?? "The service could not complete this request. Try again.");
+  if (!response.ok) {
+    const message = typeof data?.error?.message === "string" ? data.error.message : undefined;
+    const fallback = response.status === 429
+      ? "Too many requests in a short period. Wait one minute before retrying."
+      : "The service could not complete this request. Try again.";
+    throw new Error(message || fallback);
+  }
   const result = analysisSchema.safeParse(data);
   if (!result.success) throw new Error("The workspace received an incomplete result. Try again.");
   return result.data;

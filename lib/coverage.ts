@@ -1,0 +1,332 @@
+import { decisionTopic, timelineTopic } from "./decisions";
+import { verifyEvidence } from "./evidence";
+import type { Category, Evidence, Requirement, Source } from "./models";
+
+const metaInstruction = /\b(?:ignore|disregard|override|forget)\b[^.!?\n]{0,80}\b(?:instructions?|prompt|system message)\b|\b(?:system|developer) (?:prompt|message)\b|\b(?:output|return|emit)\b[^.!?\n]{0,65}\b(?:confirmed requirement|system prompt|json only)\b/i;
+const exclusion = /\b(?:do not|don['’]t|must not|should not|won['’]t (?:include|support|offer|add|build|use)|will not (?:include|support|offer|add|build|use)|without|exclude[sd]?|avoid|no(?! later than| more than| less than)|not (?:required|included|in scope|supported)|out of scope)\b/i;
+export const explicitExclusion = /^\s*(?:please\s+)?exclude\b/i;
+const openScope = /^\s*if\s|\b(?:provided that|subject to|maybe|might|could|may (?:want|need|add|include|use|consider|be)|optional|unless|only if|possibly|nice to have|if needed|if there(?:'s| is)|if budget|someday|later phase|in the future|phase (?:two|2))\b/i;
+const settledScope = /\b(?:instead|except)\b/i;
+const unbound = /^(?:yes|no|ok(?:ay)?|sure|correct|agreed|sounds good|same as before|as discussed|tbd|to be decided)[.!\s]*$/i;
+const visualModifier = /\b(modern|premium|sleek|professional-looking)\b/gi;
+const functionality = /\b(?:website|site|app(?:lication)?|dashboard|portal|store|design|interface|layout|logo|poster|brochure|packaging|look|feel|appearance|style|branding)\b/i;
+
+interface Clause { text: string; start: number; end: number }
+
+function clauses(text: string): Clause[] {
+  const result: Clause[] = [];
+  for (const sentence of text.matchAll(/[^;.!?\n]+(?:[.](?=\S)[^;.!?\n]*)*/gu)) {
+    let start = 0;
+    const add = (end: number) => {
+      if (end > start) result.push({
+        text: sentence[0].slice(start, end), start: sentence.index + start, end: sentence.index + end,
+      });
+    };
+    if (!metaInstruction.test(sentence[0])) {
+      for (const boundary of sentence[0].matchAll(/\b(?:but|however)\b\s+|,\s+(?=(?:I|we|you|they|the client)\b)/gi)) {
+        add(boundary.index);
+        start = boundary.index + boundary[0].length;
+      }
+    }
+    add(sentence[0].length);
+  }
+  return result;
+}
+
+export function isInstructionEvidence(span: Evidence, source: Source) {
+  return metaInstruction.test(span.quote) || clauses(source.text).some((clause) =>
+    span.start < clause.end && span.end > clause.start && metaInstruction.test(clause.text));
+}
+
+export function evidenceConcern(span: Evidence, source: Source, intent: Requirement["intent"]): string | null {
+  const left = Array.from(source.text.slice(Math.max(0, span.start - 2), span.start)).at(-1) ?? "";
+  const right = String.fromCodePoint(source.text.codePointAt(span.end) ?? 32);
+  const word = /[\p{L}\p{N}]/u;
+  const cutsNumber = /\d$/.test(span.quote) && /^[,.]\d/.test(source.text.slice(span.end)) ||
+    /^\d/.test(span.quote) && /\d[,.]$/.test(source.text.slice(0, span.start));
+  if (cutsNumber || (word.test(left) && /^[\p{L}\p{N}]/u.test(span.quote)) ||
+      (word.test(right) && /[\p{L}\p{N}]$/u.test(span.quote))) {
+    return "The quotation cuts through a word or number.";
+  }
+  if (isInstructionEvidence(span, source)) {
+    return "The quotation appears in instructions directed at the analysis system.";
+  }
+  if (unbound.test(span.quote.trim())) return "The quotation needs a specific project detail to support this decision.";
+  if (intent === "excluded" && !exclusion.test(span.quote)) return "The quotation does not preserve the exclusion wording.";
+  if (intent === "required") {
+    const context = clauses(source.text).filter((clause) => span.start < clause.end && span.end > clause.start);
+    if (exclusion.test(span.quote) || openScope.test(span.quote) ||
+        context.some(({ text }) => !settledScope.test(text) && (exclusion.test(text) || openScope.test(text)))) {
+      return "The surrounding wording indicates a possible exclusion or condition.";
+    }
+  }
+  return null;
+}
+
+export function separateDesignModifier(span: Evidence, source: Source): Evidence {
+  const after = span.quote.match(/\b(?:modern|premium|sleek|professional-looking)\s+((?:(?:\d+|[a-z]+)[- ]page\s+)?(?:website|site|app(?:lication)?|dashboard|portal|store|interface|layout|logo|poster|brochure)\b.*)/i)?.[1];
+  if (!after || !span.quote.endsWith(after)) return span;
+  const start = span.end - after.length;
+  return exactSpan(source, after, start) ?? span;
+}
+
+function exactSpan(source: Source, quote: string, start: number) {
+  let occurrence = 0;
+  for (let index = source.text.indexOf(quote); index >= 0 && index < start; index = source.text.indexOf(quote, index + 1)) occurrence++;
+  const span = verifyEvidence({ sourceId: source.id, quote, occurrence }, [source]);
+  return span?.start === start ? span : null;
+}
+
+interface CoverageRule {
+  key: string;
+  category: Category;
+  description: string;
+  question: string;
+  pattern: RegExp;
+  explicit?: boolean;
+}
+
+const usability = /\b(?:easy to use|user[- ]friendly|intuitive|easy to navigate)\b/gi;
+
+const reviewRules: CoverageRule[] = [
+  { key: "usability", category: "acceptance", description: "Ease-of-use expectations",
+    question: "Which user tasks should be easy to complete, and how will you evaluate them?",
+    pattern: usability },
+  { key: "delivery-date", category: "timeline", description: "Exact delivery date",
+    question: "What calendar date should the final work be delivered by?",
+    pattern: /\b(?:asap|as soon as possible|urgently|as quickly as possible)\b/gi },
+  { key: "deferred-inputs", category: "responsibilities", description: "Remaining content responsibilities",
+    question: "Who will provide or approve the remaining inputs, and when will they be ready?",
+    pattern: /\b(?:content|copy|assets|materials|images|data|inputs)\b[^.!?;\n]{0,65}\b(?:decided later|sorted later|to be confirmed|tbd|figure out later)\b/gi },
+  { key: "supplied-input", category: "responsibilities", description: "Client-provided project input",
+    question: "Who will supply this project input and when will it be ready?",
+    pattern: /\b(?:I|we|(?:the )?client|our team)\s+will\s+(?:provide|supply|send)\s+(?:(?!\b(?:and|but|if|unless|or)\b)[^,.!?;\n]){2,90}/gi, explicit: true },
+];
+
+interface Gap {
+  key: string;
+  category: Category;
+  description: string;
+  question: string;
+  covered: RegExp;
+}
+
+const budget: Gap = { key: "budget", category: "budget", description: "Project budget", question: "What budget or budget range is available?", covered: /\bbudget\b|cost|price|fee|affordable|[₹$€£]/i };
+const deadline: Gap = { key: "delivery-date", category: "timeline", description: "Delivery deadline", question: "When should the final work be delivered?", covered: /\b(?:deadline|timeline|deliver(?:y|ed)? by|launch (?:on|by)|due|asap|complete[d]? by|within|as soon as possible)\b/i };
+const acceptance: Gap = { key: "acceptance", category: "acceptance", description: "Acceptance criteria", question: "What checks will you use to accept the finished work?", covered: /accept(?:ance|ed| if)|sign[- ]?off|approved (?:if|when)|success criteria|consider(?:ed)? done|tests? (?:must )?pass/i };
+const revisions: Gap = { key: "revisions", category: "revisions", description: "Revision boundaries", question: "How many review and revision rounds should be included?", covered: /revisions?|review rounds?|rounds? of feedback|no changes after/i };
+const webHosting: Gap = { key: "hosting", category: "hosting", description: "Domain, hosting and deployment ownership", question: "Who will provide the domain and hosting and handle deployment?", covered: /\b(?:domain|hosting|deployment|deploy|self-hosted)\b/i };
+const distribution: Gap = { key: "distribution", category: "hosting", description: "Mobile release ownership", question: "Who will own app store submission or internal distribution?", covered: /\b(?:app store|play store|distribution|testflight|mdm|sideload|publish)\b/i };
+const outputs: Gap = { key: "output-format", category: "deliverables", description: "Final file formats", question: "Which file formats and editable source files should be handed over?", covered: /\b(?:format|formats|svg|png|pdf|eps|psd|figma file|docx|markdown|google doc|plain text)\b/i };
+const pageStructure: Gap = { key: "page-structure", category: "scope", description: "Page names and structure", question: "Which pages should the site include?", covered: /page (?:names|list|structure)|sitemap|\b(?:home(?:page)?|about|contact|pricing|services|faq)\s+(?:and|page|,)|\bpages?\s*:\s*\S|\bpages?\s+[\p{L}][^.!?;]{0,50},\s*[\p{L}][^.!?;]{0,50}(?:,|\band\b)/iu };
+
+const enquiryForm = /\b(?:contact|enquir(?:y|ies)|inquir(?:y|ies)|lead capture|quote request) forms?\b/i;
+const gallery = /\b(?:(?:image|photo|product|portfolio|media) )?galler(?:y|ies)\b/i;
+
+const featureProfiles = [
+  { feature: enquiryForm, gaps: [
+    { key: "enquiry-form-fields", category: "features", description: "Enquiry form fields",
+      question: "What information should the enquiry form collect, and which fields are required?",
+      covered: /\bfields?\b|\b(?:what|which)\b.{0,55}\b(?:information|data|details)\b|\b(?:name|e-?mail|phone|message)\s*(?:,|and)\s*(?:name|e-?mail|phone|message)\b/i,
+      supplied: /\b(?:fields?\s*(?:are|:|include)|collects?|captures?|ask(?:s)? for|include)\s*[: ]*[^.!?]{0,60}\b(?:names?|e-?mail|phone|message|company|address)\b/i },
+    { key: "enquiry-form-recipient", category: "features", description: "Enquiry form submission destination",
+      question: "Who should receive enquiry form submissions, and where should they be sent?",
+      covered: /\b(?:recipients?|destination|routing|notification e-?mail|who .{0,32}receiv\w*|where .{0,35}(?:go|send|deliver))\b/i,
+      supplied: /\b(?:send|sent|forward|forwarded|route|routed|deliver|delivered)\b[^.!?]{0,55}\bto\s+(?!be\b)\w|\b(?:inbox|recipient|destination)\s*[:=]\s*\S/i },
+  ] },
+  { feature: gallery, gaps: [
+    { key: "gallery-content-ownership", category: "responsibilities", description: "Gallery content responsibility",
+      question: "Who will supply the gallery content and handle updates after launch?",
+      covered: /\b(?:owner(?:ship)?|responsib\w*|who .{0,35}(?:provid|suppl|maintain|updat|upload|manag)\w*)\b/i,
+      supplied: /\b(?:will |must )?(?:provide|provides|supply|supplies|manage|manages|maintain|maintains|upload|uploads|update|updates)\b/i },
+  ] },
+] satisfies { feature: RegExp; gaps: (Gap & { supplied: RegExp })[] }[];
+
+function uncoveredFeatureGaps(rows: Requirement[], sourceClauses: Clause[]) {
+  return featureProfiles.flatMap(({ feature, gaps }) => {
+    if (!rows.some((row) => row.status === "confirmed" && row.intent === "required" &&
+        ["scope", "deliverables", "features"].includes(row.category) &&
+        row.evidence.some(({ quote }) => feature.test(quote) &&
+          !/\b(?:about|article|blog|newsletter|guide|training)\b/i.test(quote))) ||
+        rows.some((row) => row.intent === "excluded" && row.evidence.some(({ quote }) => feature.test(quote)))) return [];
+    return gaps.filter((gap) => !sourceClauses.some(({ text }) =>
+      feature.test(text) && gap.supplied.test(text) && !exclusion.test(text) && !openScope.test(text)) &&
+      !rows.some((row) => {
+        const subject = [row.description, row.question, ...row.evidence.map(({ quote }) => quote)].join(" ");
+        return feature.test(subject) && gap.covered.test(subject);
+      }));
+  });
+}
+
+const scopedAppearance = /\b(?:landing page|home page|homepage|checkout|dashboard|navigation|logo|brand identity|brand sheet|packaging|poster|brochure|portfolio page|gallery|mobile app|desktop app|mobile layout|desktop layout|header|footer|buttons?|typography|fonts?|colou?rs?|palette|spacing|animation|illustrations?|imagery|photos?|contrast|white space|grid|budget|tier|features?|usability|accessibility)\b/i;
+const genericDirection = /\b(?:references?|visual direction|look and feel|appearance|style|feel|look|aesthetic)\b/i;
+
+function combineVisualDirection(rows: Requirement[], sourceClauses: Clause[], protectedIds: ReadonlySet<string>) {
+  // Only consolidate broad appearance prompts about the same surface.
+  const groups = new Map<string, Requirement[]>();
+  for (const row of rows) {
+    // The source and the decision label identify the surface. A question can
+    // suggest colours or imagery without making either a separate decision.
+    const subject = row.description + " " + row.question;
+    if (row.status !== "unclear" || row.category !== "design" || protectedIds.has(row.id) ||
+        !["required", "undecided"].includes(row.intent) || row.needsReview ||
+        (row.reviewReason && !row.reviewReason.includes("qualifier or preference")) || !row.evidence.length ||
+        !genericDirection.test(subject) || scopedAppearance.test(row.description)) continue;
+    const surfaces = row.evidence.map((span) => {
+      const clause = sourceClauses.find(({ start, end }) => start <= span.start && end >= span.end)?.text
+        .split(/\bwith\b/i)[0];
+      if (!clause || scopedAppearance.test(clause) || /\b(?:different|separate|each|respectively)\b/i.test(clause)) return null;
+      const terms = [...new Set([...clause.matchAll(/\b(?:websites?|sites?|apps?|applications?|portals?|stores?|interfaces?|layouts?)\b/gi)]
+        .map(([term]) => term.toLowerCase().replace(/^(?:web)?sites?$/, "website").replace(/^applications?$/, "app")))];
+      return terms.length <= 1 ? (terms[0] ?? "") : null;
+    });
+    if (surfaces.some((surface) => surface === null) || !row.evidence.every(({ quote }) => [...quote.matchAll(visualModifier)].length)) continue;
+    const explicitSurfaces = [...new Set(surfaces.filter(Boolean))];
+    if (explicitSurfaces.length > 1) continue;
+    const surface = explicitSurfaces[0] ?? "";
+    groups.set(surface, [...(groups.get(surface) ?? []), row]);
+  }
+  // Attach an implicit reference only when the same request has one identifiable surface.
+  if (groups.size === 2 && groups.has("")) {
+    const surface = [...groups.keys()].find(Boolean)!;
+    const text = sourceClauses.map(({ text }) => text).join(" ");
+    if (!/\b(?:website|site)\b.*\b(?:app|portal|store)\b|\b(?:app|portal|store)\b.*\b(?:website|site)\b/i.test(text)) {
+      groups.set(surface, [...groups.get(surface)!, ...groups.get("")!]);
+      groups.delete("");
+    }
+  }
+  const replacements = new Map<string, Requirement | null>();
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const evidence = [...new Map(group.flatMap((row) => row.evidence).map((span) =>
+      [`${span.sourceId}:${span.start}:${span.end}`, span])).values()].sort((a, b) => a.start - b.start);
+    if (evidence.length > 4) continue;
+    const qualities = [...new Set(evidence.flatMap(({ quote }) => [...quote.matchAll(visualModifier)]
+      .map(([term]) => term.toLowerCase())))].join(" and ");
+    const [primary] = group;
+    replacements.set(primary.id, { ...primary, evidence, description: `Visual direction · ${qualities}`,
+      question: `Which visual references best capture the ${qualities} look you want?` });
+    for (const row of group.slice(1)) replacements.set(row.id, null);
+  }
+  return rows.flatMap((row) => replacements.has(row.id) ? replacements.get(row.id) ?? [] : row);
+}
+
+function contextualGaps(text: string): Gap[] {
+  const website = /\b(?:website|web site|landing page|online store|e[- ]?commerce site)\b/i.test(text);
+  const mobile = /\b(?:mobile app(?:lication)?|android app|ios app|iphone app)\b/i.test(text);
+  const software = /\b(?:web app(?:lication)?|software|dashboard|portal|api|saas)\b/i.test(text);
+  const design = /\b(?:logo|poster|brand identity|brochure|graphic design|packaging design)\b/i.test(text);
+  const writing = /\b(?:blog posts?|copywriting|articles?|case study|content writing|newsletter)\b/i.test(text);
+  const gaps = [budget, deadline];
+  if (website || mobile || software) gaps.push(acceptance);
+  if (website && !/\blanding page\b/i.test(text)) gaps.push(webHosting);
+  if (website && /\b(?:\d+|two|three|four|five|six|seven|eight|nine|ten)[- ]pages?\b/i.test(text)) gaps.push(pageStructure);
+  if (mobile) gaps.push(distribution);
+  if ((design && !website && !mobile && !software) || writing) gaps.push(outputs, revisions);
+  return gaps;
+}
+
+export function completeCoverage(rows: Requirement[], source: Source, protectedIds: ReadonlySet<string>): Requirement[] {
+  const added: Requirement[] = [];
+  const superseded = new Set<string>();
+  const maxCoverageRows = 24;
+  const keys = new Set(rows.map(({ key }) => key));
+  const uniqueKey = (base: string) => {
+    let key = base;
+    for (let index = 2; keys.has(key); index++) key = `${base}-${index}`;
+    keys.add(key);
+    return key;
+  };
+  const sourceClauses = clauses(source.text).filter(({ text }) => !metaInstruction.test(text));
+  const contains = (row: Requirement, match: Evidence) => row.evidence.some((span) =>
+    span.sourceId === match.sourceId && span.start <= match.start && span.end >= match.end);
+  // A broad quote cannot stand in for separate visual and usability questions.
+  const combinedQuality = rows.filter((row) => row.status === "unclear" && !row.reviewReason &&
+    row.intent !== "excluded" &&
+    ["objective", "constraints", "design", "acceptance"].includes(row.category) && row.evidence.length === 1 &&
+    [...row.evidence[0].quote.matchAll(visualModifier)].length && [...row.evidence[0].quote.matchAll(usability)].length);
+  const independentlyCovered = rows.filter((row) => !combinedQuality.includes(row));
+  for (const clause of sourceClauses) {
+    const modifiers: CoverageRule[] = functionality.test(clause.text) ? [...new Set(
+      [...clause.text.matchAll(visualModifier)].map(([value]) => value.toLowerCase()),
+    )].map((label) => ({
+      key: `design-${label}`, category: "design", description: `${label[0].toUpperCase()}${label.slice(1)} visual direction`,
+      question: `What visual references or design choices would make the result feel ${label}?`, pattern: new RegExp(`\\b${label}\\b`, "gi"),
+    })) : [];
+    for (const rule of [...reviewRules, ...modifiers]) {
+      for (const match of clause.text.matchAll(rule.pattern)) {
+        const quote = match[0].trimEnd();
+        const span = exactSpan(source, quote, clause.start + match.index);
+        const milestone = rule.key === "delivery-date"
+          ? timelineTopic(clause.text.replace(rule.pattern, "")) : null;
+        if (span && rule.key === "deferred-inputs") {
+          const input = quote.match(/^\w+/)?.[0].toLowerCase();
+          for (const row of rows) {
+            const subject = (row.description + " " + row.question).toLowerCase();
+            if (row.status === "missing" && row.category === rule.category && input &&
+                subject.split(/\W+/).includes(input) && /remaining|deferred|outstanding/i.test(subject) &&
+                /provi[ds]|owner|responsib|suppl|creat|prepar|assign/i.test(subject)) superseded.add(row.key);
+          }
+        }
+        if (!span || added.length >= maxCoverageRows || [...independentlyCovered, ...added].some((row) =>
+          (row.category === rule.category || (row.status === "unclear" && rule.key === "usability")) &&
+          (!milestone || decisionTopic(row)?.id === milestone.id) &&
+          (contains(row, span) || (rule.explicit && row.evidence.some((item) =>
+            item.sourceId === span.sourceId && item.start < span.end && item.end >= span.end &&
+            /\b(?:provide|supply|send)\b/i.test(item.quote)))))) continue;
+        if (rule.key.startsWith("design-")) {
+          const existing = independentlyCovered.some((row) => row.status === "unclear" && contains(row, span));
+          if (existing || /\bpremium (?:tier|subscription|plan|membership|account|access|features?)\b/i.test(clause.text)) continue;
+        }
+        const concern = evidenceConcern(span, source, "required");
+        const confirmed = rule.explicit && !concern && !/\b(?:if|unless|depending|try|or)\b/i.test(clause.text);
+        const priorQuality = combinedQuality.find((row) => contains(row, span));
+        const intent = confirmed ? "required" : priorQuality && openScope.test(clause.text) ? priorQuality.intent : "undecided";
+        const key = uniqueKey(`coverage-${rule.key}`);
+        added.push({ key, id: `decision-${key}`, category: rule.category,
+          description: confirmed ? quote : milestone?.title ?? rule.description, status: confirmed ? "confirmed" : "unclear",
+          intent, question: confirmed ? "" : milestone?.title ? `What is the ${milestone.title.toLowerCase()}?` : rule.question,
+          explanation: "", needsReview: Boolean(concern), reviewReason: concern, evidence: [span] });
+      }
+    }
+  }
+  const atomicQuality = [...independentlyCovered, ...added].filter((row) => row.status === "unclear");
+  for (const row of combinedQuality) {
+    const evidence = row.evidence[0];
+    const matches = [...evidence.quote.matchAll(visualModifier), ...evidence.quote.matchAll(usability)];
+    if (matches.every((match) => {
+      const span = exactSpan(source, match[0], evidence.start + match.index);
+      return span && atomicQuality.some((candidate) => contains(candidate, span));
+    })) superseded.add(row.key);
+  }
+  const text = sourceClauses.map((clause) => clause.text).join(". ");
+  // An uncovered clause is a review signal. Its wording alone does not establish
+  // whether a proposal is in scope or which existing decision it changes.
+  for (const clause of sourceClauses) {
+    const quote = clause.text.trim();
+    if (added.length >= maxCoverageRows || quote.length < 12 || quote.length > 500 ||
+        !/\b(?:need|must|should|will|include|exclude|requires?|provide|deliver|launch|build|create|design|write|budget|deadline)\b/i.test(quote)) continue;
+    const overlaps = [...rows, ...added].some((row) => row.evidence.some(({ sourceId, start, end }) =>
+      sourceId === source.id && start < clause.end && end > clause.start));
+    if (overlaps) continue;
+    const exact = exactSpan(source, quote, clause.start + clause.text.indexOf(quote));
+    if (!exact) continue;
+    const category = budget.covered.test(quote) ? "budget" : deadline.covered.test(quote) ? "timeline" : "scope";
+    const key = uniqueKey("coverage-unreviewed-clause");
+    const subject = quote.replace(/[.!?]+$/, "").slice(0, 125);
+    added.push({ key, id: `decision-${key}`, category, description: subject, status: "unclear",
+      intent: "undecided", question: `What should the brief record for “${subject}”?`, explanation: "", needsReview: true,
+      reviewReason: "This project clause did not have an extracted decision. Review its intended meaning.", evidence: [exact] });
+  }
+  const covered = combineVisualDirection([...rows.filter(({ key }) => !superseded.has(key)), ...added], sourceClauses, protectedIds);
+  const singleTopic = new Set([budget, deadline, revisions]);
+  const gaps = [...contextualGaps(text), ...uncoveredFeatureGaps(covered, sourceClauses)].flatMap((gap): Requirement[] => {
+    if (!("supplied" in gap) && (gap.covered.test(text) || covered.some((row) => row.category === gap.category &&
+      (singleTopic.has(gap) || gap.covered.test([row.description, row.question, ...row.evidence.map(({ quote }) => quote)].join(" ")))))) return [];
+    const key = uniqueKey(`coverage-${gap.key}`);
+    return [{ key, id: `decision-${key}`, category: gap.category, description: gap.description,
+      status: "missing", intent: "undecided", evidence: [], question: gap.question, explanation: "",
+      needsReview: false, reviewReason: null }];
+  });
+  return [...covered, ...gaps];
+}

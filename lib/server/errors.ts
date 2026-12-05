@@ -4,6 +4,7 @@ export class AppError extends Error {
     public readonly status: number,
     message: string,
     public readonly retryable = false,
+    public readonly retryAfter?: number,
   ) {
     super(message);
   }

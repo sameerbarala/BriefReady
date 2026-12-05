@@ -1,7 +1,7 @@
-import { providerConfigured } from "../../../lib/server/provider";
+import { providerStatus } from "../../../lib/server/provider-config";
 
 export function GET() {
-  return Response.json({ status: "ok", analysisConfigured: providerConfigured() }, {
+  return Response.json({ status: "ok", ...providerStatus() }, {
     headers: { "Cache-Control": "no-store" },
   });
 }

@@ -1,8 +1,16 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { z } from "zod";
+import { analysisSchema, clientQuestionSchema } from "../models";
 import { AppError } from "./errors";
 import type { AnalysisSnapshot } from "../analysis";
 
 const MAX_AGE = 12 * 60 * 60 * 1000;
+const signedState = z.object({
+  expires: z.number().int(),
+  snapshot: analysisSchema.pick({
+    title: true, summary: true, sources: true, requirements: true, conflicts: true, clarifications: true,
+  }).extend({ resolved: z.array(clientQuestionSchema) }),
+});
 function digest(payload: string, secret: string) {
   return createHmac("sha256", secret).update("briefready:v1:").update(payload).digest();
 }
@@ -19,9 +27,13 @@ export function openState(token: string, secret: string): AnalysisSnapshot {
   const expected = digest(payload, secret);
   const actual = Buffer.from(signature, "base64url");
   if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) throw invalid();
-  const { snapshot, expires } = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as {
-    snapshot: AnalysisSnapshot; expires: number;
-  };
-  if (expires < Date.now()) throw invalid();
-  return snapshot;
+  let decoded: unknown;
+  try {
+    decoded = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+  } catch {
+    throw invalid();
+  }
+  const parsed = signedState.safeParse(decoded);
+  if (!parsed.success || parsed.data.expires <= Date.now()) throw invalid();
+  return parsed.data.snapshot;
 }

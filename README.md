@@ -1,20 +1,24 @@
 # BriefReady
 
-**SoloByte · Sameer Barala · CodeAstra India 2026 · Round 2 — The Build**
+**SoloByte · CodeAstra India 2026 · Round 2 — The Build**
 
-Freelancers and small teams often begin work with an email or message that leaves project scope, timing, responsibilities or acceptance criteria open. BriefReady turns that request into an editable draft and shows which decisions need a follow-up.
+BriefReady helps freelancers and small teams turn a vague client message into an editable project brief. It surfaces open decisions about scope, deadlines, ownership and acceptance before they turn into development assumptions. Clients get focused questions they can answer in plain language.
 
-- Use the workspace without an account. Paste a client request or try a labelled sample.
-- Review confirmed, unclear and missing decisions. Select an evidence quote to see its exact location in the original request or a recorded client answer.
-- Review scope risks and the readiness calculation, copy prioritised questions as a client message, and track confirmed deliverables.
-- Record client answers, review potentially conflicting commitments and compare the updated draft with manual edits.
-- Copy the brief or checklist, download Markdown, or use the browser’s print dialog to save a PDF.
+- Paste a request without signing in. Review Confirmed, Unclear and Missing decisions alongside the original text.
+- **Evidence verification.** Select a quote to highlight its exact place in the request or a recorded answer. Exact matching establishes where the words came from. A reviewer still checks whether they support the claim.
+- **Scope-risk prioritisation.** See which open decisions could affect the scope, schedule or sign-off. Copy prioritised questions and track confirmed deliverables.
+- **Clarification with new evidence.** Record a client answer, review the changed decisions and keep the original text, manual edits and checklist state.
+- Copy the editable brief or checklist, download Markdown or print to PDF.
 
-Exact quote and character-offset verification run on the server. Confirmed output uses literal client wording. The application is a single Next.js App Router project with React, strict TypeScript, Tailwind CSS, Lucide and Zod. OpenAI is the first structured-output adapter behind a provider interface. Vitest and Playwright cover the domain, HTTP handlers and browser workflows.
+**Public demo** — Pending verified production deployment. [Deployment and release gates](DEPLOYMENT.md)
+
+## Architecture
+
+The React workspace sends same-origin requests to a Next.js API. The Node.js server calls GroqCloud using structured outputs, validates the response with Zod, checks quotes against the source and derives the risks, questions, checklist and draft. Signed state travels back to the browser for subsequent clarifications. The app uses strict TypeScript, Tailwind CSS and Lucide. There is no database or account requirement. [Architecture](ARCHITECTURE.md)
 
 ## Run locally
 
-Use Node.js 22 or newer and npm. Run these commands from the repository root.
+Use Node.js **22.x** and npm from the repository root.
 
 ```sh
 npm ci
@@ -22,18 +26,19 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Set an OpenAI API key and a compatible model in `.env.local`, then open `http://localhost:3000`. The workspace uses real analysis for live input and samples. The landing page includes a static example, and missing provider configuration produces a visible service error.
+Set a GroqCloud API key in `.env.local`, then open `http://localhost:3000/workspace`. Restart the dev server after changing the local environment. The landing example is illustrative. Workspace samples use the live provider.
 
-| Variable | Required | Purpose |
-| --- | --- | --- |
-| `OPENAI_API_KEY` | Yes | Server API key for a project with usable quota |
-| `OPENAI_MODEL` | Yes | Model available to that API project with strict Chat Completions Structured Outputs support. The example uses `gpt-4o-mini` |
-| `LLM_PROVIDER` | Optional | Defaults to `openai` |
-| `BRIEFREADY_STATE_SECRET` | Optional | Random secret for signing clarification state. Defaults to the provider key if omitted. Set a dedicated value on production with `openssl rand -hex 32` |
+| Variable | Purpose |
+| --- | --- |
+| `LLM_PROVIDER` | Defaults to `groq`. `openai` is an explicit alternative |
+| `GROQ_API_KEY` | Required for live GroqCloud analysis |
+| `GROQ_MODEL` | Defaults to `openai/gpt-oss-120b` |
+| `BRIEFREADY_STATE_SECRET` | Required in production, including `npm run start`. Generate a dedicated value privately with `openssl rand -hex 32` |
+| `OPENAI_API_KEY` and `OPENAI_MODEL` | Only for the explicitly selected OpenAI provider |
 
-Use server-only environment variables and keep real values out of version control. `GET /api/health` reports whether provider configuration is present. An actual analysis is required to check key validity, quota and model access.
+Use the included `.env.example`. Keep keys and the signing secret server-side. `GET /api/health` reports whether the provider and production signing are configured. Actual model access and available quota require a live request. [GroqCloud API keys](https://console.groq.com/keys) · [GroqCloud rate limits](https://console.groq.com/docs/rate-limits)
 
-## Development and verification
+## Verify the release
 
 ```sh
 npm run lint
@@ -42,26 +47,22 @@ npm test
 npm run build
 npx playwright install chromium
 npm run test:e2e
-npm run start
 ```
 
-The Playwright suite starts the production build. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to an existing compatible Chrome executable if needed. [Test details and results](TESTING.md)
+The production build uses Webpack. Playwright starts the compiled app and exercises desktop Chromium and Pixel 7 emulation. The release passed ESLint, TypeScript, the production build, 121 Vitest cases, 14 default Playwright cases and one separate live GroqCloud browser workflow. [Verification](TESTING.md) · [Independent judge audit](JUDGE_AUDIT.md)
 
-## Deploy on Vercel
+## Responsible AI and privacy
 
-1. Create an empty GitHub repository, then push the local Git repository. With GitHub CLI installed and authenticated, run `gh repo create briefready --private --source=. --remote=origin --push`. Use `--public` instead of `--private` only if you intend to publish the source.
-2. In the Vercel dashboard choose **Add New → Project**. Import the GitHub repository, use its root directory and select the Next.js framework preset. Use the default build and install commands.
-3. Under **Environment Variables**, add `LLM_PROVIDER=openai`, the real `OPENAI_API_KEY`, your selected `OPENAI_MODEL`, and a dedicated `BRIEFREADY_STATE_SECRET` for Production. Scope credentials to Preview only if you intend to enable live preview analysis.
-4. Select **Deploy** and open the production domain in a private browser window. Confirm it opens without Vercel or GitHub sign-in. Review **Settings → Deployment Protection** if the production domain requires authentication.
-5. Open `/api/health` and confirm `analysisConfigured` is true. Open `/workspace`, run a fresh non-confidential request, verify evidence, submit a client answer and export the edited brief. Recheck on a phone before sharing the production URL.
-6. For public judge traffic, configure Vercel Firewall rate limits for `POST /api/analyse` and `POST /api/clarify` where available and use project-scoped provider spend controls. The included limiter is per process and resets as instances restart.
+The configured provider receives the request and relevant clarifications. GroqCloud is the default and its data terms apply. Remove unnecessary confidential details before submitting. BriefReady does not log client text or save it to a database. The working draft stays in the current tab and is lost on reload or navigation. Export useful work before leaving.
 
-[Vercel environment variables](https://vercel.com/docs/environment-variables) · [Deployment Protection](https://vercel.com/docs/deployment-protection) · [Vercel Firewall](https://vercel.com/docs/vercel-firewall)
+Use the brief as a working draft. Exact quotes can still have the wrong interpretation, relevant decisions can be missed and readiness is a weighted heuristic. Conflict and coverage checks recognise common patterns, especially in English. A session accepts up to eight client answers. Provider free-tier pressure can cause throttling.
 
-## Privacy, responsible AI and limitations
+The solo participant led product and engineering work with substantial OpenAI Codex assistance. [Development and AI disclosure](AI_DISCLOSURE.md) · [Round 1 comparison](ROUND2_PROGRESS.md)
 
-Live requests and clarifications are sent to the configured external AI provider. BriefReady suppresses raw provider errors and does not write client text to application logs or a database. Drafts remain in the browser tab’s memory until page reload or navigation. The provider’s data handling and retention terms apply. Remove unnecessary confidential content before submission.
+## Round 3
 
-Use the generated brief as a working draft. An exact match establishes quote location. Review whether the selected words support the intended meaning, whether all important decisions were extracted and whether each proposed risk applies. Contradiction detection uses model suggestions and a conservative same-decision safeguard. Paraphrases can trigger a review, and some conflicts can be missed. A session supports up to eight submitted client answers. Export important work before closing the tab.
+1. **Semantic Evidence Auditor** to flag claims that a quotation fails to support.
+2. **Requirement Dependency Engine** to explain which development activities depend on open decisions.
+3. **Versioned Brief History and Conflict Resolution** to compare revisions and accept or reject conflicting instructions while preserving evidence.
 
-[Architecture](ARCHITECTURE.md) · [Development progress](IMPLEMENTATION_PLAN.md) · [Feature audit](FEATURE_COMPLETION.md) · [AI disclosure](AI_DISCLOSURE.md)
+[Submission and acceptance criteria](ROUND2_SUBMISSION.md)

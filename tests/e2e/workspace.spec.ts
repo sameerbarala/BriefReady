@@ -35,7 +35,7 @@ async function analyse(page: Page) {
 test("landing, intake, classifications, highlighting and checklist", async ({ page }) => {
   await fixtureProvider(page);
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Start with a clear brief." })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Turn vague requests into clear project briefs." })).toBeVisible();
   await expect(page.getByText("EXAMPLE ANALYSIS")).toBeVisible();
   await page.getByRole("link", { name: "Analyse a Request" }).click();
   await expect(page).toHaveURL(/\/workspace$/);
@@ -51,12 +51,12 @@ test("landing, intake, classifications, highlighting and checklist", async ({ pa
   await page.getByRole("button", { name: /five-page website.*Original request/ }).click();
   await expect(page.locator("#source-pane mark")).toHaveText("five-page website");
   await expect(page.getByLabel("Source content")).toHaveText(demoRequest);
-  await page.getByRole("button", { name: "Checklist", exact: true }).click();
+  await page.getByRole("tab", { name: "Checklist", exact: true }).click();
   const checkbox = page.getByRole("checkbox", { name: "five-page website" });
   await checkbox.check();
-  await page.getByRole("button", { name: "Scope risks", exact: true }).click();
+  await page.getByRole("tab", { name: "Scope risks", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Timeline · Launch deadline" })).toBeVisible();
-  await page.getByRole("button", { name: "Checklist", exact: true }).click();
+  await page.getByRole("tab", { name: "Checklist", exact: true }).click();
   await expect(checkbox).toBeChecked();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
 });
@@ -64,22 +64,22 @@ test("landing, intake, classifications, highlighting and checklist", async ({ pa
 test("clarification preserves manual edits, updates source and exports a brief", async ({ page }) => {
   await fixtureProvider(page);
   await analyse(page);
-  await expect(page.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "50");
-  await page.getByRole("button", { name: "Edit brief" }).click();
+  await expect(page.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "20");
+  await page.getByRole("tab", { name: "Edit brief" }).click();
   const editor = page.getByRole("textbox", { name: "Brief Markdown" });
   await editor.fill("# My working brief");
-  await page.getByRole("button", { name: "Questions", exact: true }).click();
+  await page.getByRole("tab", { name: "Questions", exact: true }).click();
   const deadline = page.locator("article.question").filter({ hasText: "What date should the website launch?" });
   await deadline.getByRole("button", { name: "Add client answer" }).click();
   await page.getByLabel("Client answer", { exact: true }).fill(launchAnswer);
   await page.getByRole("button", { name: "Update brief" }).click();
   await expect(deadline.getByText("Resolved", { exact: true })).toBeVisible();
-  await expect(page.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "80");
-  await page.getByRole("button", { name: "Requirements", exact: true }).click();
+  await expect(page.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "32");
+  await page.getByRole("tab", { name: "Requirements", exact: true }).click();
   await page.getByRole("button", { name: /launch on 15 January 2027.*Client answer 1/ }).click();
   await expect(page.locator("#source-pane mark")).toHaveText("launch on 15 January 2027");
   await expect(page.getByRole("combobox", { name: "Source" })).toHaveValue("answer-1");
-  await page.getByRole("button", { name: "Edit brief" }).click();
+  await page.getByRole("tab", { name: "Edit brief" }).click();
   await expect(editor).toHaveValue("# My working brief");
   await expect(page.getByText(/Updated draft available/)).toBeVisible();
   page.once("dialog", (dialog) => dialog.dismiss());
@@ -112,17 +112,40 @@ test("copies brief, checklist and client questions with clipboard permission", a
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await fixtureProvider(page);
   await analyse(page);
-  await page.getByRole("button", { name: "Edit brief" }).click();
+  await page.getByRole("tab", { name: "Edit brief" }).click();
   await page.getByRole("button", { name: "Copy brief" }).click();
   await expect(page.getByRole("status")).toContainText("Brief copied");
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("## Project overview");
-  await page.getByRole("button", { name: "Questions", exact: true }).click();
+  await page.getByRole("tab", { name: "Questions", exact: true }).click();
   await page.getByRole("button", { name: "Copy open questions" }).click();
   await expect(page.getByRole("status")).toContainText("Client message copied");
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("What date should the website launch?");
-  await page.getByRole("button", { name: "Checklist", exact: true }).click();
+  await page.getByRole("tab", { name: "Checklist", exact: true }).click();
   await page.getByRole("checkbox", { name: "five-page website" }).check();
   await page.getByRole("button", { name: "Copy checklist" }).click();
   await expect(page.getByRole("status")).toContainText("Checklist copied");
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("- [x] five-page website");
+});
+
+test("filters decisions and supports keyboard navigation across responsive layouts", async ({ page }) => {
+  await fixtureProvider(page);
+  await analyse(page);
+  await page.getByRole("button", { name: /^missing /i }).click();
+  await expect(page.getByRole("region", { name: "confirmed requirements" })).toBeHidden();
+  await expect(page.getByRole("region", { name: "missing requirements" })).toBeVisible();
+  const requirements = page.getByRole("tab", { name: "Requirements" });
+  await requirements.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByRole("tab", { name: "Scope risks" })).toBeFocused();
+  await page.getByRole("button", { name: "Review decision" }).first().click();
+  await expect(page.locator(".decision-selected")).toBeFocused();
+  await page.getByRole("tab", { name: "Edit brief" }).click();
+  await page.getByRole("button", { name: "Document preview" }).click();
+  await expect(page.getByRole("heading", { name: "Project overview" })).toBeVisible();
+  for (const width of [1440, 1024, 768, 390]) {
+    await page.setViewportSize({ width, height: 950 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await expect(page.getByRole("tab", { name: "Edit brief" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Download Markdown" })).toBeVisible();
+  }
 });

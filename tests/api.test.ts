@@ -63,7 +63,7 @@ describe("analysis HTTP handlers", () => {
     const response = await apiFor(vi.fn(async () => output)).analyse(incoming({ request: demoRequest }));
     const result = analysisSchema.parse(await response.json());
     expect(result.deliverables).toEqual([]);
-    expect(result.requirements[0]).toMatchObject({ status: "unclear", evidence: [] });
+    expect(result.requirements.find(({ key }) => key === "invented")).toBeUndefined();
   });
 
   it("retries invalid structured output once and returns a safe error", async () => {

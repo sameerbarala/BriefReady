@@ -6,6 +6,7 @@ import {
 import { AppError } from "./errors";
 import { extractionMessages } from "./prompt";
 import { configuredProvider, extractWithRetry, type ModelProvider } from "./provider";
+import { stateSigningSecret } from "./provider-config";
 import { openState, sealState } from "./state";
 
 const maxBytes = 336_000;
@@ -54,6 +55,8 @@ async function parseBody(request: Request, cap: number) {
     void reader.cancel().catch(() => undefined);
     if (error instanceof AppError) throw error;
     throw invalidJson();
+  } finally {
+    reader.releaseLock();
   }
 }
 
@@ -73,12 +76,6 @@ function guard(request: Request) {
   }
 }
 
-function secret() {
-  const value = process.env.BRIEFREADY_STATE_SECRET?.trim() || process.env.OPENAI_API_KEY?.trim();
-  if (!value) throw new AppError("provider_unconfigured", 503, "Live analysis is unavailable. The site owner must configure an AI provider.");
-  return value;
-}
-
 interface Dependencies {
   provider: () => ModelProvider;
   secret: () => string;
@@ -86,21 +83,22 @@ interface Dependencies {
   timeouts?: { firstTimeout: number; retryTimeout: number };
 }
 
-const live: Dependencies = { provider: configuredProvider, secret, guard };
+const live: Dependencies = { provider: configuredProvider, secret: stateSigningSecret, guard };
 
 export function createApi(dependencies: Dependencies = live) {
-  function route(action: (request: Request) => Promise<AnalysisSnapshot>) {
+  function route(action: (request: Request, secret: string) => Promise<AnalysisSnapshot>) {
     return async (request: Request) => {
       try {
         dependencies.guard(request);
-        const snapshot = await action(request);
-        const state = sealState(snapshot, dependencies.secret());
+        const secret = dependencies.secret();
+        const snapshot = await action(request, secret);
+        const state = sealState(snapshot, secret);
         if (state.length > 320_000) throw new AppError("analysis_too_large", 422, "This analysis has too many details. Try a more focused request.");
         return Response.json(deriveAnalysis(snapshot, state), { headers: uncacheable });
       } catch (error) {
         const failure = error instanceof AppError ? error : new AppError("unexpected", 500, "BriefReady could not finish this analysis. Try again.", true);
         return Response.json({ error: { code: failure.code, message: failure.message, retryable: failure.retryable } },
-          { status: failure.status, headers: { ...uncacheable, ...(failure.status === 429 ? { "Retry-After": "60" } : {}) } });
+          { status: failure.status, headers: { ...uncacheable, ...(failure.status === 429 ? { "Retry-After": String(failure.retryAfter ?? 60) } : {}) } });
       }
     };
   }
@@ -114,16 +112,18 @@ export function createApi(dependencies: Dependencies = live) {
       if (!output.decisions.length) throw new AppError("no_decisions", 422, "The request did not provide enough context to identify project decisions. Add more detail.");
       return initialSnapshot(output, source);
     }),
-    clarify: route(async (request) => {
+    clarify: route(async (request, secret) => {
       const input = validated(clarificationInputSchema, await parseBody(request, maxBytes), `Enter a client answer between 1 and ${MAX_ANSWER.toLocaleString("en")} characters.`);
-      const prior = openState(input.state, dependencies.secret());
+      const prior = openState(input.state, secret);
       const question = deriveAnalysis(prior).questions.find(({ id, status }) => id === input.questionId && status === "open");
       if (!question) throw new AppError("question_unavailable", 409, "This question is no longer open. Choose an unresolved question.");
+      const lastAnswer = prior.clarifications.at(-1);
+      if (lastAnswer?.questionId === question.id && lastAnswer.text.trim() === input.answer.trim()) return prior;
       if (prior.clarifications.length >= MAX_CLARIFICATIONS) throw new AppError("clarification_limit", 422, "This session has reached its clarification limit. Export the brief before starting a new analysis.");
       const targetKey = prior.requirements.find(({ id }) => id === question.requirementId)!.key;
       const source: Source = { id: `answer-${prior.clarifications.length + 1}`, kind: "clarification", questionId: question.id, text: input.answer };
       const messages = extractionMessages([...prior.sources, source], { prior: prior.requirements, targetKey, question: question.text });
-      const output = await extractWithRetry(dependencies.provider(), messages, request.signal, dependencies.timeouts);
+      const output = await extractWithRetry(dependencies.provider(), messages, request.signal, { ...dependencies.timeouts, operation: "clarify" });
       if (!output.isProjectRequest) throw new AppError("unrelated_answer", 422, "This answer could not be connected to the project. Check the answer and try again.");
       return applyClarification(prior, output, source, question);
     }),

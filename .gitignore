@@ -4,6 +4,7 @@ out/
 coverage/
 test-results/
 playwright-report/
+playwright/.cache/
 *.tsbuildinfo
 next-env.d.ts
 .env*
@@ -11,3 +12,5 @@ next-env.d.ts
 .vercel/
 .DS_Store
 *.log
+
+submission-private/

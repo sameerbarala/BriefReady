@@ -4,12 +4,12 @@ export const MAX_REQUEST = 12_000;
 export const MAX_ANSWER = 2_000;
 export const MAX_CLARIFICATIONS = 8;
 export const categories = [
-  "scope", "objective", "deliverables", "features", "constraints", "timeline",
+  "scope", "objective", "deliverables", "features", "design", "constraints", "timeline",
   "budget", "responsibilities", "acceptance", "revisions", "integrations", "hosting",
 ] as const;
 export const categoryLabel: Record<Category, string> = {
   scope: "Scope", objective: "Objective", deliverables: "Deliverables", features: "Features",
-  constraints: "Constraints", timeline: "Timeline", budget: "Budget",
+  design: "Design", constraints: "Constraints", timeline: "Timeline", budget: "Budget",
   responsibilities: "Responsibilities", acceptance: "Acceptance criteria",
   revisions: "Revisions", integrations: "Integrations", hosting: "Hosting and maintenance",
 };

@@ -13,8 +13,7 @@ export function Header({ workspace = false }: { workspace?: boolean }) {
     <div className="shell header-inner">
       <Brand />
       <nav aria-label="Main navigation">
-        <Link className="nav-link nav-about" href="/#how-it-works">How it works</Link>
-        <Link className="nav-link nav-about" href="/#privacy">Privacy</Link>
+        {!workspace && <Link className="nav-link nav-about" href="/#how-it-works">How it works</Link>}
         {workspace ? <span className="workspace-label"><span />Workspace</span> :
           <Link className="button button-outline nav-cta" href="/workspace">Open workspace <ArrowUpRight size={15} /></Link>}
       </nav>

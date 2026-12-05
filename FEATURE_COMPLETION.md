@@ -5,7 +5,7 @@
 | Requirement | Delivered behaviour |
 | --- | --- |
 | Anonymous workspace | Landing page, example preview, sample inputs and direct workspace entry |
-| Real AI integration | Server-side OpenAI adapter, strict structured output, Zod validation, bounded retry and readable errors |
+| Real AI integration | Server-side GroqCloud and OpenAI adapters, strict structured output, Zod validation, bounded retry and readable errors |
 | Fact grounding | Confirmed, unclear and missing classifications, exact source offsets, provenance and review flags |
 | Risk and readiness | Category-weighted, deterministic scoring and prioritised, linked scope risks |
 | Questions and clarifications | Individual or all-question copy, optional client answers, resolution status, preserved answer history, contradiction review and regenerated outputs |

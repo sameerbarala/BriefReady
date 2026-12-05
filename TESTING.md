@@ -1,6 +1,66 @@
 # Verification report
 
-## Observed results
+## Production release verification · 5 December 2026
+
+Release checks ran on Node.js **22.23.5** with a clean `npm ci` from the lockfile.
+
+| Check | Observed result |
+| --- | --- |
+| ESLint and TypeScript | Passed. ESLint used `--max-warnings=0` |
+| Vitest | **121 passed**, two opt-in live suites skipped in the default run |
+| Playwright | **14 passed**, two opt-in cases skipped in the default run across desktop Chromium and Pixel 7 emulation |
+| Production build | Passed with `npm run build`, which runs `next build --webpack` |
+| npm production advisory audit | Zero advisories reported |
+| Credential-free production smoke | Landing, workspace and health returned HTTP 200. The configured security headers were present. Health indicated live analysis was unavailable, and both POSTs returned a redacted HTTP 503 |
+| Live production smoke on localhost | **1 desktop browser workflow passed** with real GroqCloud. Synthetic bakery analysis returned HTTP 200 in **3.955 s**. Its clarification returned HTTP 200 in **0.826 s** |
+| Browser asset and source scan | No exact local secret values or recognised credential patterns found in the reviewed source, Git blobs or built browser assets. A later privacy-only history rewrite removed the private commit email and historical setup path. The post-rewrite scan found neither issue in the reviewed history, refs, index, working files or browser assets |
+
+The live test timed from the browser action to receipt of the localhost production API response. It started at 37% readiness with six confirmed, four unclear and six missing decisions. The answer raised readiness to 45%, confirmed the delivery date and removed the corresponding open question and risk. The test checked evidence from the original and answer, checklist continuity, a retained manual edit, updated brief copying, Markdown download contents and PDF output. Desktop and emulated mobile fixture tests covered source highlighting, classification, keyboard navigation, cancellation and failure recovery. A dedicated Vitest regression checks recovery text for a non-JSON edge 429. Production configuration tests verify missing, malformed and reused signing secrets fail before the upstream request.
+
+The two timings above describe one synthetic case on localhost using the live provider. The independent judge audit below and in [JUDGE_AUDIT.md](JUDGE_AUDIT.md) records its separate five-analysis sample and two clarification timings. Hosted tests, hosted timings and live firewall behavior are pending. [Deployment gates](DEPLOYMENT.md)
+
+## Round 2 premium UI and accuracy follow-up
+
+| Check | Observed result |
+| --- | --- |
+| Vitest | 77 unit and integration tests passed. The credentialed suite runs separately. |
+| Chromium Playwright | 10 repository cases passed, five each in desktop Chrome and Pixel 7 emulation. Two additional screenshot workflows passed. |
+| Responsive workflow | Local Chromium covered landing, intake, evidence, risks, checklist, questions, clarification and brief review at 1440, 1024, 768 and 390 CSS px without page overflow. |
+| Lint and TypeScript | Passed using the repository commands. |
+| Production build | Passed with `npm run build -- --webpack`. |
+| Live GroqCloud | The bakery analysis and resolving clarification scenarios passed. The bakery checks covered one overall Design decision, a separate usability question and the three feature-specific decisions. |
+
+The new tests cover appearance categorisation, consolidation of overlapping visual direction while retaining quotes, independent appearance decisions for distinct surfaces, commercial premium access, form fields, form routing and gallery content responsibility. They also check that covered, excluded and unrelated features do not get extra questions.
+
+Browser checks exercised keyboard tab navigation, classification filters, decision focus, source highlighting, checklist persistence, client answers, manual draft preservation and Markdown export. Measured text contrast was 8.54:1 for the primary action and 5.89:1 or higher for the three status labels. Screenshots use a synthetic request and production application code with a fixture provider. Live checks used the repository's synthetic inputs and the GroqCloud adapter. Physical-device and assistive-technology testing remain release checks.
+
+## Round 2 requirement coverage audit
+
+The deterministic semantic suite exercises 15 cases with manually defined expected concepts and multiple acceptable phrasings. It verifies classifications, ownership, exclusions, open questions, conflicts, evidence presence and offsets across websites, commerce, mobile, design and content briefs. It includes deliberately imperfect extraction fixtures to pressure-test the backend.
+
+The bakery replay starts with the six rows reported in the submission (five confirmed, one unclear). The coverage pipeline returns six confirmed, five unclear and three missing decisions, with 41% readiness. It preserves the five-page site, gallery, enquiry form, budget and payment prohibition, and adds the client's logo commitment. The unclear rows address modern style, premium appearance, ease of use, timing and remaining content ownership. The missing rows ask about acceptance checks, hosting ownership and page structure. This is a deterministic replay of the reported extraction.
+
+The semantic dataset and evaluator are in `tests/semantic-cases.ts`. `tests/semantic.test.ts` runs with the ordinary suite. The separate live suite is opt-in and sends only the named examples. Run it from the repository root with a valid Groq key and choose a small set for available quota:
+
+```sh
+BRIEFREADY_LIVE_CASES=bakery,mobile,resolving-reply node --env-file=.env.local node_modules/vitest/vitest.mjs run tests/semantic.live.test.ts
+```
+
+The live harness compares raw and grounded status/intent labels for these examples and reports semantic failures by concept. It does not log request bodies, keys or signed state. The raw extraction behind the original website failure was unavailable. A later authorized run used the exact synthetic bakery request and the production analysis and clarification handlers with GroqCloud.
+
+| Round 2 check | Observed result |
+| --- | --- |
+| Lint and TypeScript | Passed |
+| Vitest | 73 passed, including all 15 deterministic semantic scenarios. The live suite is skipped by default |
+| Chromium desktop and mobile Playwright | 8 passed. Verified highlight offsets, checklist state, copy, export, error recovery and preservation of manual brief edits |
+| Production build | webpack passed. Turbopack was blocked by the local environment when its CSS worker tried to open a port |
+| Groq live fixtures | Android and the resolving club website clarification each passed a live run. Earlier Android runs returned a Wi-Fi decision from Groq that failed to survive processing. Repeatability remains unmeasured |
+| Groq live bakery example | Final run returned HTTP 200 in 3.212 s with six confirmed, five unclear, three missing and 41% readiness |
+| Groq live bakery deadline | HTTP 200 in 1.049 s. The answer confirmed 29 January 2027, resolved the deadline question and raised readiness to 50% |
+
+During iteration Groq also returned two HTTP 400 structured-output validation failures. The analysis handler redacted both and returned HTTP 502 after its bounded retry. A focused HTTP-contract test covers recovery through Groq's best-effort schema mode and a second test confirms the same local validator rejects invalid recovery output. Both final live requests succeeded in strict mode.
+
+## Earlier observed results
 
 | Check | Result | Coverage |
 | --- | --- | --- |
@@ -8,14 +68,16 @@
 | Lint | Passed, 0 warnings | ESLint with `--max-warnings=0` |
 | Type checking | Passed | `tsc --noEmit` in strict mode |
 | Vitest unit tests | 18 passed | Validation, exact spans, deduplication, score, risks, brief and domain updates |
-| Vitest integration tests | 19 passed | HTTP handlers and OpenAI transport contract with controlled fixtures |
+| Vitest integration tests | 32 passed | 19 existing cases and 13 GroqCloud cases with controlled HTTP fixtures |
 | Playwright | 8 passed | Four workflows each in Chrome desktop and a mobile viewport |
 | Production build | Passed | Turbopack compiled both pages, the favicon and all three API routes |
-| Production route smoke | Passed | Landing and workspace returned 200, health returned 200, missing provider returned 503 and invalid clarification returned 400 |
-| npm advisory audit | 0 reported vulnerabilities | npm registry advisory snapshot at time of review |
-| Client bundle review | Passed | No OpenAI endpoint, key variable or signing-secret variable found in generated browser assets |
+| Production route smoke | Passed | Health and privacy identified both provider selections. Both Groq analysis routes returned 503 without a Groq key |
+| Initial npm advisory audit | 0 reported vulnerabilities | Pre-integration registry snapshot. The Groq integration adds no dependencies |
+| Client bundle review | Passed | No Groq or OpenAI API endpoint, key variable or signing-secret variable found in generated browser assets |
 
 Browser checks ran against the local production Next.js build and invoked the actual analysis handlers with a fixture provider. They exercised landing navigation, sample entry, validation, classification, highlighting, risks, checklist state, clipboard permissions, Markdown download, print view, manual edits, clarification and error recovery. The landing and intake screenshots were inspected at 1440px desktop and 390px mobile widths. No horizontal page overflow was observed at either width. Browser emulation covered layout, with a physical-device check left to the release checklist.
+
+The GroqCloud cases exercise both production route exports, selected-key signing, strict request structure, preserved source offsets, compact clarification payloads, OpenAI opt-in, rate-limit delay, token exhaustion, rejected credentials, malformed output and timeout handling. The tests use mocked upstream HTTP responses and make no provider calls.
 
 The deterministic scenario set includes ambiguous and detailed websites, commerce and payments, mobile and graphic design work, exact and loose budgets and deadlines, contradictory dates, exclusions, optional and future scope, embedded instructions, invalid and unrelated inputs, resolving and contradictory answers, invented quotations, provider failures and manual edits. Fixture success measures domain and application behaviour, while the live model’s extraction quality remains unmeasured.
 
@@ -34,11 +96,27 @@ npm audit
 
 ## Release checks that require credentials
 
-- Configure a real OpenAI key and confirm health reports `analysisConfigured: true`.
+- Configure a valid GroqCloud key and confirm health reports `provider: "groq"` and `analysisConfigured: true`.
 - Analyse a new, non-confidential request. Verify exact quotes, an unresolved decision, excluded scope and an appropriate client question.
 - Edit the draft and submit a client answer. Check that readiness and evidence update, the original source stays visible and the manual edit remains.
 - Submit a contradictory answer in a separate session. Verify both quotations remain visible for review.
 - Copy the brief, questions and checklist, download Markdown, and save a PDF from print preview.
 - Use the public Vercel production URL in a private window and on a physical phone. Verify the entire flow works without signing in.
 
-A credential-backed provider smoke test, physical-device test, GitHub publication and public Vercel verification were not executed. No provider credentials or deployment authorisation were available.
+At the time of these earlier checks, credentials were unavailable. The historical checks did not cover a live provider, a physical device, GitHub publication or public Vercel.
+
+## Independent Round 2 judge audit
+
+See `JUDGE_AUDIT.md` for the baseline, owner-issue results, live provider findings and remaining release checks. The judge fixture set contains 21 independently authored cases. It evaluates deterministic processing against approximate concept cues. The separate opt-in live suite sends only the synthetic judge cases selected in its harness.
+
+```sh
+npm run lint
+npm run typecheck
+npm test
+npm run build
+npm run test:e2e
+BRIEFREADY_JUDGE_FIXTURE_REPORT=/tmp/briefready-judge-fixtures.jsonl npm test -- tests/judge-fixture.test.ts
+BRIEFREADY_JUDGE_LIVE_REPORT=/tmp/briefready-judge-live.jsonl node --env-file=.env.local node_modules/vitest/vitest.mjs run tests/judge-live.test.ts
+```
+
+To run browser accessibility assertions, set `BRIEFREADY_AXE_PATH` to a local axe-core `axe.min.js` copy. To run the bakery browser study separately, configure only the intended free GroqCloud project and set `BRIEFREADY_JUDGE_BROWSER_REPORT` to a writable JSON path. Run `npm run test:e2e -- --project=desktop --grep 'live bakery judge'` after building. Leave the opt-in variable unset for ordinary local checks. The test records synthetic data, response time and derived results. It omits the signed state. The live API harness also records actual model extractions, token usage and upstream attempts.
