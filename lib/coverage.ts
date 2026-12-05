@@ -13,7 +13,7 @@ const functionality = /\b(?:website|site|app(?:lication)?|dashboard|portal|store
 
 interface Clause { text: string; start: number; end: number }
 
-function clauses(text: string): Clause[] {
+export function clauses(text: string): Clause[] {
   const result: Clause[] = [];
   for (const sentence of text.matchAll(/[^;.!?\n]+(?:[.](?=\S)[^;.!?\n]*)*/gu)) {
     let start = 0;
@@ -70,7 +70,7 @@ export function separateDesignModifier(span: Evidence, source: Source): Evidence
   return exactSpan(source, after, start) ?? span;
 }
 
-function exactSpan(source: Source, quote: string, start: number) {
+export function exactSpan(source: Source, quote: string, start: number) {
   let occurrence = 0;
   for (let index = source.text.indexOf(quote); index >= 0 && index < start; index = source.text.indexOf(quote, index + 1)) occurrence++;
   const span = verifyEvidence({ sourceId: source.id, quote, occurrence }, [source]);
@@ -86,7 +86,15 @@ interface CoverageRule {
   explicit?: boolean;
 }
 
-const usability = /\b(?:easy to use|user[- ]friendly|intuitive|easy to navigate)\b/gi;
+export const usability = /\b(?:easy to use|user[- ]friendly|intuitive|easy to navigate)\b/gi;
+
+export function qualityExpectation(span: Evidence, source: Source) {
+  const isQuality = [...span.quote.matchAll(visualModifier)].length || [...span.quote.matchAll(usability)].length;
+  if (!isQuality || /\bpremium (?:tier|subscription|plan|membership|account|access|features?)\b/i.test(span.quote)) return false;
+  const context = clauses(source.text).find(({ start, end }) => start <= span.start && end >= span.end)?.text;
+  return Boolean(context && !openScope.test(context) && !exclusion.test(context) && !/\bif\b/i.test(context) &&
+    /\b(?:should|must|needs? to|has to|make it|(?:I|we|the client) (?:need|want|require))\b/i.test(context));
+}
 
 const reviewRules: CoverageRule[] = [
   { key: "usability", category: "acceptance", description: "Ease-of-use expectations",
@@ -204,7 +212,7 @@ function combineVisualDirection(rows: Requirement[], sourceClauses: Clause[], pr
     const qualities = [...new Set(evidence.flatMap(({ quote }) => [...quote.matchAll(visualModifier)]
       .map(([term]) => term.toLowerCase())))].join(" and ");
     const [primary] = group;
-    replacements.set(primary.id, { ...primary, evidence, description: `Visual direction · ${qualities}`,
+    replacements.set(primary.id, { ...primary, evidence, intent: group.some(({ intent }) => intent === "required") ? "required" : primary.intent, description: `Visual direction · ${qualities}`,
       question: `Which visual references best capture the ${qualities} look you want?` });
     for (const row of group.slice(1)) replacements.set(row.id, null);
   }
@@ -281,7 +289,8 @@ export function completeCoverage(rows: Requirement[], source: Source, protectedI
         const concern = evidenceConcern(span, source, "required");
         const confirmed = rule.explicit && !concern && !/\b(?:if|unless|depending|try|or)\b/i.test(clause.text);
         const priorQuality = combinedQuality.find((row) => contains(row, span));
-        const intent = confirmed ? "required" : priorQuality && openScope.test(clause.text) ? priorQuality.intent : "undecided";
+        const intent = confirmed || (["design", "acceptance"].includes(rule.category) && qualityExpectation(span, source))
+          ? "required" : priorQuality && openScope.test(clause.text) ? priorQuality.intent : "undecided";
         const key = uniqueKey(`coverage-${rule.key}`);
         added.push({ key, id: `decision-${key}`, category: rule.category,
           description: confirmed ? quote : milestone?.title ?? rule.description, status: confirmed ? "confirmed" : "unclear",

@@ -1,5 +1,19 @@
 # Verification report
 
+## Master Prompt 5.1 · production accuracy patch
+
+The reported hosted travel-agency analysis confirmed ₹25,000 and 10 January 2027 despite competing values. The original hosted model payload was unavailable. An isolated pre-patch replay using representative extraction rows reproduced the reported counts and both incorrect confirmations. The row-based budget check excluded “final project budget” and required confirmed rows. The timeline comparison also required confirmed rows, while general coverage missed the omitted final-delivery wording. The release tests demonstrate the downstream failure independently of whether the original model omitted a date or proposed a row that was later dropped.
+
+| Check | Confirmed / Unclear / Missing | Readiness | Budget and delivery |
+| --- | --- | ---: | --- |
+| Pre-patch representative fixture | 6 / 1 / 6 | 47% | ₹25,000 and 10 January 2027 confirmed. Zero conflict records. |
+| Final patch on localhost, real GroqCloud | 4 / 2 / 7 | 29% | Both disputes open with the exact original values. Each has one high-priority question and risk. |
+| Final patch on localhost after one clarification | 6 / 0 / 7 | 48% | ₹40,000 and 25 January 2027 in the generated brief. Both risks cleared, both questions resolved, original evidence and deliverables preserved. |
+
+The final run returned HTTP 200 for analysis in **3.874 s** and clarification in **1.386 s**, measured from the localhost production API request through receipt of the response. Two earlier live repeats also returned HTTP 200 for both operations and moved from 31% to 52% readiness with six missing decisions. The model produced one additional missing decision on the final run. A separate live scheduling request returned five distinct milestones without a conflict, four confirmed and one open (HTTP 200, **1.816 s**). The live bakery request returned one modern/premium appearance decision and a separate ease-of-use decision. Both were unclear with required intent (HTTP 200, **3.005 s**). These are synthetic localhost observations with the real GroqCloud provider. The existing hosted health endpoint reported GroqCloud configured. This patch was verified locally and is awaiting publication.
+
+The added regressions exercise multiple model output variations, amount and date omissions, exact UTF-16 evidence spans, scoped allocations, ranges, corrected commitments, stage boundaries, combined and ambiguous answers, readiness and expected-versus-optional quality. The final release gate passed ESLint, TypeScript, the Node.js 22 production Webpack build, 156 Vitest cases and 14 Playwright cases. Two opt-in cases were skipped in each default suite. The browser suite exercises retention of manual edits and checklist progress during clarification.
+
 ## Production release verification · 5 December 2026
 
 Release checks ran on Node.js **22.23.5** with a clean `npm ci` from the lockfile.

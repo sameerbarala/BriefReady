@@ -5,9 +5,10 @@ export const normalise = (text: string) =>
 
 const milestones = [
   { id: "design-approval", title: "Design approval date", pattern: /\b(?:design|mockups?|wireframes?)\b.{0,32}\b(?:approv\w*|sign off|signoff)\b|\b(?:approv\w*|sign off)\b.{0,32}\b(?:design|mockups?|wireframes?)\b/ },
-  { id: "development-completion", title: "Development completion date", pattern: /\b(?:development|implementation|coding|testing|build) (?:finish\w*|complet\w*|deadline|end date)\b|\b(?:complet\w*|finish\w*) (?:the )?(?:development|implementation|coding|testing)\b|\b(?:development|implementation|coding|testing) (?:be |is |must be )?(?:finish\w*|complet\w*|done|end\w*)\b/ },
+  { id: "testing", title: "Testing deadline", pattern: /\b(?:testing|qa|quality assurance|user acceptance tests?) (?:must |should |will |is )?(?:be )?(?:finish\w*|complet\w*|done|due|deadline|end\w*|sign off)\b|\b(?:complet\w*|finish\w*) (?:the )?(?:testing|qa)\b/ },
+  { id: "development-completion", title: "Development completion date", pattern: /\b(?:development|implementation|coding|build) (?:finish\w*|complet\w*|deadline|end date)\b|\b(?:complet\w*|finish\w*) (?:the )?(?:development|implementation|coding)\b|\b(?:development|implementation|coding) (?:be |is |must be )?(?:finish\w*|complet\w*|done|end\w*)\b/ },
   { id: "launch", title: "Launch deadline", pattern: /\b(?:launch\w*|go live|release date|publish date|public release|rollout)\b/ },
-  { id: "delivery", title: "Delivery date", pattern: /\b(?:deliver(?:y|ed|ing)?|hand ?off|hand over|handover|complet\w*|finish\w*|final deadline|project deadline|exact deadline|asap|as soon as possible|as quickly as possible|urgently)\b/ },
+  { id: "delivery", title: "Delivery date", pattern: /\b(?:deliver(?:y|ed|ing)?|hand ?off|hand over|handover|complet\w*|finish\w*|deadline|asap|as soon as possible|as quickly as possible|urgently)\b/ },
 ];
 
 export function timelineTopic(text: string) {
@@ -36,16 +37,18 @@ const calendarDates = new RegExp(
 const monthNames = "jan feb mar apr may jun jul aug sep oct nov dec".split(" ");
 
 export function dateMentions(text: string) {
-  return [...text.matchAll(calendarDates)].map(([quote]) => {
+  return [...text.matchAll(calendarDates)].flatMap(({ 0: quote, index }) => {
     const [first, second, third] = normalise(quote).split(" ");
     const monthFirst = /^[a-z]/.test(first);
-    return {
-      quote,
+    const date = {
+      quote, index,
       year: Number(first.length === 4 && !monthFirst ? first : third) || null,
       month: first.length === 4 && !monthFirst ? Number(second) :
         monthNames.indexOf((monthFirst ? first : second).slice(0, 3)) + 1,
       day: parseInt(first.length === 4 && !monthFirst ? third : monthFirst ? second : first, 10),
     };
+    const days = new Date(Date.UTC(date.year ?? 2000, date.month, 0)).getUTCDate();
+    return date.month >= 1 && date.month <= 12 && date.day >= 1 && date.day <= days ? [date] : [];
   });
 }
 

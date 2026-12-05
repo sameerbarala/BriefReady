@@ -1,4 +1,5 @@
-import { completeCoverage, evidenceConcern, explicitExclusion, isInstructionEvidence, separateDesignModifier } from "./coverage";
+import { reconcileCommitments, resolveSourceConflicts } from "./commitments";
+import { completeCoverage, evidenceConcern, explicitExclusion, isInstructionEvidence, qualityExpectation, separateDesignModifier } from "./coverage";
 import { combineEvidence, dateMentions, datesDisagree, decisionTopic, normalise, plainDescription, timelineTopic } from "./decisions";
 import { verifyEvidence } from "./evidence";
 import {
@@ -37,7 +38,8 @@ const numericValues = (text: string) => [...text.matchAll(/\d+(?:[,.]\d+)*/g)].m
 const deliverableCategories: Category[] = ["scope", "deliverables", "features", "integrations"];
 const slugToId = (key: string) => `decision-${key}`;
 const questionId = (key: string) => `question-${key}`;
-const supportedText = ({ category, evidence }: Requirement) => {
+const supportedText = ({ category, evidence, currentEvidenceCount }: Requirement) => {
+  if (currentEvidenceCount) return evidence.slice(0, currentEvidenceCount).map(({ quote }) => quote).join(" / ");
   const current = category === "timeline" && evidence[0]?.sourceId !== "request"
     ? evidence.filter(({ sourceId }) => sourceId === evidence[0]?.sourceId) : evidence;
   return current.map(({ quote }) => quote).join(" / ");
@@ -49,14 +51,18 @@ function groundDecision(candidate: ProposedDecision, sources: Source[], existing
   const sourceFor = (id: string) => sources.find((source) => source.id === id)!;
   if (candidate.status !== "missing" && (!verified.length ||
       verified.some((span) => isInstructionEvidence(span, sourceFor(span.sourceId))))) return null;
+  const statedQuality = candidate.intent !== "excluded" && ["design", "constraints", "objective", "acceptance", "features"].includes(candidate.category) &&
+    verified.length > 0 && verified.every((span) => qualityExpectation(span, sourceFor(span.sourceId)));
   const intent = candidate.intent === "required" && verified.length &&
-    verified.every(({ quote }) => explicitExclusion.test(quote)) ? "excluded" : candidate.intent;
+    verified.every(({ quote }) => explicitExclusion.test(quote)) ? "excluded" : statedQuality && candidate.intent === "optional" ? "required" : candidate.intent;
   const visual = candidate.intent !== "excluded" &&
-    ["features", "constraints", "objective"].includes(candidate.category) && appearance.test(candidate.description) &&
+    ["features", "constraints", "objective"].includes(candidate.category) &&
+    (appearance.test(candidate.description) || (statedQuality && verified.some(({ quote }) => vagueDesign.test(quote)))) &&
     !differentSubject.test(candidate.description) && (candidate.status !== "confirmed" ||
       verified.some(({ quote }) => appearance.test(quote) || vagueDesign.test(quote)));
-  const usability = candidate.intent !== "excluded" && ["design", "constraints", "objective"].includes(candidate.category) &&
-    /\b(?:easy to use|ease[- ]of[- ]use|user[- ]friendly|easy to navigate|usability|intuitive)\b/i.test(candidate.description) &&
+  const usability = candidate.intent !== "excluded" && ["design", "constraints", "objective", "features"].includes(candidate.category) &&
+    /\b(?:easy to use|ease[- ]of[- ]use|user[- ]friendly|easy to navigate|usability|intuitive)\b/i.test(
+      candidate.description + " " + verified.map(({ quote }) => quote).join(" ")) &&
     !appearance.test(candidate.description);
   const category = existingCategory ?? (usability ? "acceptance" : visual ? "design" : candidate.category);
   let evidence = verified;
@@ -76,7 +82,7 @@ function groundDecision(candidate: ProposedDecision, sources: Source[], existing
         reviewReason = "A number in this decision is missing from its quotation.";
       }
     }
-    if (!reviewReason && candidate.needsReview) {
+    if (!reviewReason && candidate.needsReview && !statedQuality) {
       reviewReason = "The meaning of the source needs human review.";
     } else if (!reviewReason && candidate.status === "confirmed") {
       if (intent === "required" && deliverableCategories.includes(candidate.category)) {
@@ -93,7 +99,7 @@ function groundDecision(candidate: ProposedDecision, sources: Source[], existing
   }
   return {
     ...candidate,
-    category, intent,
+    category, intent, needsReview: candidate.needsReview && !statedQuality,
     description: evidence.some((span, index) => span !== verified[index]) ? evidence.map(({ quote }) => quote).join(" / ") : candidate.description,
     id: slugToId(candidate.key),
     status: reviewReason ? "unclear" : candidate.status,
@@ -216,7 +222,7 @@ function timelineConflicts(rows: Requirement[], batch: string, existing: Conflic
 function budgetConflicts(rows: Requirement[], batch: string, existing: Conflict[], answerId?: string): Conflict[] {
   const candidates = rows.flatMap((row) => {
     if (row.category !== "budget" || row.status !== "confirmed" || row.intent !== "required") return [];
-    return row.evidence.flatMap((span) => {
+    return (row.currentEvidenceCount ? row.evidence.slice(0, row.currentEvidenceCount) : row.evidence).flatMap((span) => {
       const amount = span.quote.match(/\b(?:total project budget|total budget|overall project budget)\b[^.!?;]{0,25}?([₹$€£])\s*(\d+(?:[,.]\d+)*)/i);
       return amount ? [{ row, span, amount: amount[1] + amount[2].replaceAll(",", "") }] : [];
     });
@@ -264,7 +270,7 @@ function groundedSummary(requirements: Requirement[], proposed: Extraction["summ
 
 export function initialSnapshot(extraction: Extraction, source: Source): AnalysisSnapshot {
   const sources = [source];
-  const conflicts = groundConflicts(extraction, sources, "request");
+  const modelConflicts = groundConflicts(extraction, sources, "request");
   const rows = new Map<string, Requirement>();
   for (const candidate of extraction.decisions) {
     const row = groundDecision(candidate, sources);
@@ -272,19 +278,23 @@ export function initialSnapshot(extraction: Extraction, source: Source): Analysi
     const previous = rows.get(row.key);
     if (!previous) rows.set(row.key, row);
     else if (previous.evidence.length && row.evidence.length && !sameEvidence(previous, row)) {
-      conflicts.push({
-        id: `conflict-request-duplicate-${conflicts.length}`, requirementIds: [row.id],
+      modelConflicts.push({
+        id: `conflict-request-duplicate-${modelConflicts.length}`, requirementIds: [row.id],
         explanation: "Two different quotations were assigned to the same decision. Confirm the intended scope.",
         evidence: [...previous.evidence, ...row.evidence],
       });
     } else if (previous.status === "missing" && row.status !== "missing") rows.set(row.key, row);
   }
-  const proposedTitle = extraction.title && verifyEvidence(extraction.title, sources);
-  const title = proposedTitle && !evidenceConcern(proposedTitle, source, "undecided") && proposedTitle.quote;
-  const covered = completeCoverage([...rows.values()], source, new Set(conflicts.flatMap(({ requirementIds }) => requirementIds)));
+  const reconciled = reconcileCommitments([...rows.values()], source, modelConflicts);
+  const conflicts = reconciled.conflicts;
+  const covered = completeCoverage(reconciled.rows, source, new Set(conflicts.flatMap(({ requirementIds }) => requirementIds)));
   conflicts.push(...scopeConflicts(covered, "request", conflicts), ...timelineConflicts(covered, "request", conflicts),
     ...budgetConflicts(covered, "request", conflicts));
   const requirements = distinctDecisions(markDisputed(covered, conflicts));
+  const proposedTitle = extraction.title && verifyEvidence(extraction.title, sources);
+  const title = proposedTitle && !evidenceConcern(proposedTitle, source, "undecided") &&
+    !conflicts.some(({ evidence }) => evidence.some(({ sourceId, start, end }) =>
+      sourceId === proposedTitle.sourceId && start < proposedTitle.end && end > proposedTitle.start)) && proposedTitle.quote;
   return {
     title: title && title.length <= 80 && !title.includes("\n") ? title : "Project brief",
     sources, requirements, summary: groundedSummary(requirements, extraction.summary, sources),
@@ -297,11 +307,14 @@ export function applyClarification(
 ): AnalysisSnapshot {
   const sources = [...prior.sources, source];
   const rows = new Map(prior.requirements.map((row) => [row.key, row]));
-  const newConflicts = groundConflicts(extraction, sources, source.id)
-    .filter((conflict) => conflict.evidence.some(({ sourceId }) => sourceId === source.id));
-  const affected = new Set(newConflicts.flatMap(({ requirementIds }) => requirementIds));
   const knownIds = new Set(prior.requirements.map(({ id }) => id));
   const target = prior.requirements.find(({ id }) => id === question.requirementId);
+  const { addressed, coveredBySourceConflict, handledTopic } = resolveSourceConflicts(rows, prior.conflicts, source, target);
+  const priorConflicts = prior.conflicts.filter(({ requirementIds }) => !requirementIds.some((id) => addressed.has(id)));
+  const newConflicts = groundConflicts(extraction, sources, source.id)
+    .filter(({ evidence, requirementIds }) => evidence.some(({ sourceId }) => sourceId === source.id) &&
+      !requirementIds.some((id) => addressed.has(id)) && !evidence.every(coveredBySourceConflict));
+  const affected = new Set(newConflicts.flatMap(({ requirementIds }) => requirementIds));
   for (const candidate of extraction.decisions) {
     let previous = rows.get(candidate.key);
     // Existing signed sessions retain their category and decision identity.
@@ -309,9 +322,9 @@ export function applyClarification(
         !(previous.category === "design" && ["features", "constraints", "objective"].includes(candidate.category)) &&
         !(previous.category === "acceptance" && ["design", "constraints", "objective"].includes(candidate.category))) continue;
     let row = groundDecision(candidate, sources, previous?.category);
-    if (!row || row.status === "missing") continue;
+    if (!row || row.status === "missing" || handledTopic(row)) continue;
     const currentEvidence = row.evidence.filter(({ sourceId }) => sourceId === source.id);
-    if (!currentEvidence.length) continue;
+    if (!currentEvidence.length || currentEvidence.every(coveredBySourceConflict)) continue;
     const topic = decisionTopic(row);
     const evidenceTopic = timelineTopic(currentEvidence.map(({ quote }) => quote).join(" "));
     if (topic && evidenceTopic && topic.id !== evidenceTopic.id && evidenceTopic.id !== "delivery") continue;
@@ -321,7 +334,7 @@ export function applyClarification(
       previous = alternatives.find(({ id }) => id === target?.id) ?? alternatives[0];
       if (previous) row = { ...row, id: previous.id, key: previous.key };
     }
-    if (prior.conflicts.some(({ requirementIds }) => requirementIds.includes(row.id))) continue;
+    if (addressed.has(row.id) || priorConflicts.some(({ requirementIds }) => requirementIds.includes(row.id))) continue;
     if (affected.has(row.id) || affected.has(slugToId(candidate.key))) {
       if (row.id !== slugToId(candidate.key)) {
         for (const conflict of newConflicts) {
@@ -365,19 +378,23 @@ export function applyClarification(
       ? { ...row, evidence: combineEvidence([...currentEvidence, ...previous.evidence]) }
       : row);
   }
-  newConflicts.push(...scopeConflicts([...rows.values()], source.id, [...prior.conflicts, ...newConflicts], source.id));
-  newConflicts.push(...budgetConflicts([...rows.values()], source.id, [...prior.conflicts, ...newConflicts], source.id));
-  const conflicts = [...prior.conflicts, ...newConflicts];
+  newConflicts.push(...scopeConflicts([...rows.values()], source.id, [...priorConflicts, ...newConflicts], source.id));
+  newConflicts.push(...budgetConflicts([...rows.values()], source.id, [...priorConflicts, ...newConflicts], source.id));
+  const conflicts = [...priorConflicts, ...newConflicts];
   const requirements = distinctDecisions(markDisputed([...rows.values()], conflicts), knownIds, question.requirementId);
   const updated = requirements.find((row) => row.status === "confirmed" &&
     (row.id === question.requirementId || (target && decisionTopic(target) && decisionTopic(row)?.id === decisionTopic(target)?.id)) &&
     row.evidence.some(({ sourceId }) => sourceId === source.id));
   const resolved = Boolean(updated);
+  const resolvedQuestions = deriveAnalysis(prior).questions.filter(({ status, id, requirementId }) =>
+    status === "open" && (addressed.has(requirementId) || (resolved && id === question.id)));
   const outcome = newConflicts.length ? "conflict" : resolved ? "resolved" : "open";
   const clarification: Clarification = { ...source, kind: "clarification", questionId: question.id, question: question.text, outcome };
   return {
     ...prior, sources, requirements, conflicts, summary: groundedSummary(requirements, extraction.summary, sources), clarifications: [...prior.clarifications, clarification],
-    resolved: resolved ? [...prior.resolved.filter(({ id }) => id !== question.id), { ...question, requirementId: updated!.id, status: "resolved" }] : prior.resolved,
+    resolved: [...prior.resolved, ...resolvedQuestions.map((item): ClientQuestion => ({
+      ...item, requirementId: item.id === question.id && updated ? updated.id : item.requirementId, status: "resolved",
+    }))],
   };
 }
 
