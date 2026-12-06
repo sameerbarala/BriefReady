@@ -1,5 +1,20 @@
 # Verification report
 
+## Hosted verification · 6 December 2026
+
+| Evidence | Observed result |
+| --- | --- |
+| Public source | GitHub `main` returned patch commit `70f704e` |
+| Direct anonymous check | Landing, workspace and health returned HTTP 200. Health reported `provider: "groq"` and `analysisConfigured: true` |
+| Direct hosted travel-agency check | `POST /api/analyse` returned HTTP 200 in 3.258 s. Readiness counts were four Confirmed, two Unclear and seven Missing |
+| Hosted conflict assertions | Both budget values and both dates remained in exact source evidence. Both decisions stayed Unclear, each with one high-priority question and one risk. The four unrelated requirements remained confirmed |
+| Owner's production screenshots | Showed the competing values, both unresolved decisions, four unrelated confirmed requirements and visible contradiction warnings |
+| Owner's pre-credential firewall check | POST path `^/api/(analyse\|clarify)/?$`, three requests per IP per fixed 60-second window. Observed 503, 503, 503, then 429. Production AI analysis subsequently succeeded |
+
+The direct smoke check used one synthetic request over the public API, with no session or authentication. Clarification, interactive highlighting, draft edits, checklist persistence and export evidence below come from localhost testing. The 3.258 s observation is a single hosted request time.
+
+[Production website](https://briefready-beta.vercel.app) · [GitHub branch](https://github.com/sameerbarala/BriefReady/tree/main) · [Deployment configuration](DEPLOYMENT.md)
+
 ## Master Prompt 5.1 · production accuracy patch
 
 The reported hosted travel-agency analysis confirmed ₹25,000 and 10 January 2027 despite competing values. The original hosted model payload was unavailable. An isolated pre-patch replay using representative extraction rows reproduced the reported counts and both incorrect confirmations. The row-based budget check excluded “final project budget” and required confirmed rows. The timeline comparison also required confirmed rows, while general coverage missed the omitted final-delivery wording. The release tests demonstrate the downstream failure independently of whether the original model omitted a date or proposed a row that was later dropped.
@@ -10,11 +25,11 @@ The reported hosted travel-agency analysis confirmed ₹25,000 and 10 January 20
 | Final patch on localhost, real GroqCloud | 4 / 2 / 7 | 29% | Both disputes open with the exact original values. Each has one high-priority question and risk. |
 | Final patch on localhost after one clarification | 6 / 0 / 7 | 48% | ₹40,000 and 25 January 2027 in the generated brief. Both risks cleared, both questions resolved, original evidence and deliverables preserved. |
 
-The final run returned HTTP 200 for analysis in **3.874 s** and clarification in **1.386 s**, measured from the localhost production API request through receipt of the response. Two earlier live repeats also returned HTTP 200 for both operations and moved from 31% to 52% readiness with six missing decisions. The model produced one additional missing decision on the final run. A separate live scheduling request returned five distinct milestones without a conflict, four confirmed and one open (HTTP 200, **1.816 s**). The live bakery request returned one modern/premium appearance decision and a separate ease-of-use decision. Both were unclear with required intent (HTTP 200, **3.005 s**). These are synthetic localhost observations with the real GroqCloud provider. The existing hosted health endpoint reported GroqCloud configured. This patch was verified locally and is awaiting publication.
+The final run returned HTTP 200 for analysis in **3.874 s** and clarification in **1.386 s**, measured from the localhost production API request through receipt of the response. Two earlier live repeats also returned HTTP 200 for both operations and moved from 31% to 52% readiness with six missing decisions. The model produced one additional missing decision on the final run. A separate live scheduling request returned five distinct milestones without a conflict, four confirmed and one open (HTTP 200, **1.816 s**). The live bakery request returned one modern/premium appearance decision and a separate ease-of-use decision. Both were unclear with required intent (HTTP 200, **3.005 s**). These are synthetic localhost observations with the real GroqCloud provider. The hosted results above independently confirm the published conflict behaviour.
 
-The added regressions exercise multiple model output variations, amount and date omissions, exact UTF-16 evidence spans, scoped allocations, ranges, corrected commitments, stage boundaries, combined and ambiguous answers, readiness and expected-versus-optional quality. The final release gate passed ESLint, TypeScript, the Node.js 22 production Webpack build, 156 Vitest cases and 14 Playwright cases. Two opt-in cases were skipped in each default suite. The browser suite exercises retention of manual edits and checklist progress during clarification.
+The added regressions exercise multiple model output variations, amount and date omissions, exact UTF-16 evidence spans, scoped allocations, ranges, corrected commitments, stage boundaries, combined and ambiguous answers, readiness and expected-versus-optional quality. The final release gate passed ESLint, TypeScript, the Node.js 22 production Webpack build, 156 Vitest cases and 14 Playwright cases, for 170 passing automated tests. Two opt-in cases were skipped in each default suite. The targeted credential and privacy scan passed. The browser suite exercises retention of manual edits and checklist progress during clarification.
 
-## Production release verification · 5 December 2026
+## Earlier local production verification · 5 December 2026
 
 Release checks ran on Node.js **22.23.5** with a clean `npm ci` from the lockfile.
 
@@ -31,7 +46,7 @@ Release checks ran on Node.js **22.23.5** with a clean `npm ci` from the lockfil
 
 The live test timed from the browser action to receipt of the localhost production API response. It started at 37% readiness with six confirmed, four unclear and six missing decisions. The answer raised readiness to 45%, confirmed the delivery date and removed the corresponding open question and risk. The test checked evidence from the original and answer, checklist continuity, a retained manual edit, updated brief copying, Markdown download contents and PDF output. Desktop and emulated mobile fixture tests covered source highlighting, classification, keyboard navigation, cancellation and failure recovery. A dedicated Vitest regression checks recovery text for a non-JSON edge 429. Production configuration tests verify missing, malformed and reused signing secrets fail before the upstream request.
 
-The two timings above describe one synthetic case on localhost using the live provider. The independent judge audit below and in [JUDGE_AUDIT.md](JUDGE_AUDIT.md) records its separate five-analysis sample and two clarification timings. Hosted tests, hosted timings and live firewall behavior are pending. [Deployment gates](DEPLOYMENT.md)
+The two timings above describe one synthetic case on localhost using the live provider. The independent judge audit below and in [JUDGE_AUDIT.md](JUDGE_AUDIT.md) records its separate five-analysis sample and two clarification timings. The later hosted check and owner-reported firewall sequence are recorded above. [Production runbook](DEPLOYMENT.md)
 
 ## Round 2 premium UI and accuracy follow-up
 
@@ -93,7 +108,7 @@ Browser checks ran against the local production Next.js build and invoked the ac
 
 The GroqCloud cases exercise both production route exports, selected-key signing, strict request structure, preserved source offsets, compact clarification payloads, OpenAI opt-in, rate-limit delay, token exhaustion, rejected credentials, malformed output and timeout handling. The tests use mocked upstream HTTP responses and make no provider calls.
 
-The deterministic scenario set includes ambiguous and detailed websites, commerce and payments, mobile and graphic design work, exact and loose budgets and deadlines, contradictory dates, exclusions, optional and future scope, embedded instructions, invalid and unrelated inputs, resolving and contradictory answers, invented quotations, provider failures and manual edits. Fixture success measures domain and application behaviour, while the live model’s extraction quality remains unmeasured.
+The deterministic scenario set includes ambiguous and detailed websites, commerce and payments, mobile and graphic design work, exact and loose budgets and deadlines, contradictory dates, exclusions, optional and future scope, embedded instructions, invalid and unrelated inputs, resolving and contradictory answers, invented quotations, provider failures and manual edits. Fixture success measures domain and application behaviour, while extraction quality was evaluated separately on a small, historical live sample.
 
 ## Reproduce
 
@@ -108,7 +123,7 @@ npm run test:e2e
 npm audit
 ```
 
-## Release checks that require credentials
+## Live workflow checks for future releases
 
 - Configure a valid GroqCloud key and confirm health reports `provider: "groq"` and `analysisConfigured: true`.
 - Analyse a new, non-confidential request. Verify exact quotes, an unresolved decision, excluded scope and an appropriate client question.
@@ -117,11 +132,11 @@ npm audit
 - Copy the brief, questions and checklist, download Markdown, and save a PDF from print preview.
 - Use the public Vercel production URL in a private window and on a physical phone. Verify the entire flow works without signing in.
 
-At the time of these earlier checks, credentials were unavailable. The historical checks did not cover a live provider, a physical device, GitHub publication or public Vercel.
+Use the hosted evidence above for the public analysis check and the local studies for the broader workflow. Physical-device and external user validation remain incomplete.
 
-## Independent Round 2 judge audit
+## Historical independent Round 2 judge audit
 
-See `JUDGE_AUDIT.md` for the baseline, owner-issue results, live provider findings and remaining release checks. The judge fixture set contains 21 independently authored cases. It evaluates deterministic processing against approximate concept cues. The separate opt-in live suite sends only the synthetic judge cases selected in its harness.
+See `JUDGE_AUDIT.md` for the baseline, owner-issue results, live provider findings and remaining release checks. The pre-patch judge fixture set contains 21 deterministic scenarios, including the owner-supplied bakery example. The live scorecard used five synthetic analyses and cue-based matching. Its metrics were not recalculated after the conflict patch. It evaluates deterministic processing against approximate concept cues. The separate opt-in live suite sends only the synthetic judge cases selected in its harness.
 
 ```sh
 npm run lint

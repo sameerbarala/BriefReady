@@ -2,7 +2,7 @@
 
 **SoloByte · CodeAstra India 2026 · Round 2 — The Build · 5 December 2026**
 
-**Release decision** · Ready for a controlled staging deployment. Public judging still requires a deployed anonymous URL, production credentials, shared edge rate limits and a smoke test on the hosted environment. All eight mandatory product steps ran anonymously against the live free GroqCloud pipeline locally.
+**Historical scope** · This audit ran before Master Prompt 5.1 and the final hosted verification. All eight mandatory product steps ran anonymously against live GroqCloud on localhost. See the release follow-up for production evidence.
 
 ## Baseline and release gates
 
@@ -48,7 +48,7 @@ No critical defect was reproduced. There are five high-priority rows, eight medi
 
 Readiness is `round(100 × confirmed decision weight / total unique decision weight)`. High-impact categories carry three points and medium-impact categories carry two. The scale also allows a weight of one for low impact, which no category currently uses. Open decisions contribute only to the denominator. The result depends on which relevant decisions the extraction and coverage passes find. It is a scope-discussion heuristic.
 
-## Independent dataset and accuracy
+## Historical dataset and accuracy benchmark before Master Prompt 5.1
 
 The 21 manually authored scenarios cover website, commerce, mobile, SaaS, graphic design, content production, analytics, internal tooling, maintenance, highly detailed and vague requests, stakeholder responsibilities, conditional and optional scope, exclusions, conflicting dates and budgets, numerical requirements, Unicode, informal wording and instructions embedded in client text. The bakery request is an owner-supplied synthetic acceptance case included alongside 20 independently authored examples. The dataset, expected facts and evaluator are in `tests/judge-cases.ts` and `tests/judge-eval.ts`.
 
@@ -68,7 +68,7 @@ The deterministic cases seed known extraction proposals and exercise downstream 
 
 The targeted evidence tests covered invented quotes, numerical mismatch, clipped numbers and conditions, exclusions, repeated and overlapping quotes, and Unicode or multiline offsets. Unrelated but verbatim evidence can still evade general semantic checking. The generated Markdown and checklist render source quotes rather than unsupported paraphrases. A user still needs to check that the selected quote independently supports the decision.
 
-## Real GroqCloud results
+## Historical live GroqCloud results
 
 All provider calls used fictional inputs and `openai/gpt-oss-120b`. The evidence JSON includes the actual extraction content, top-level outcomes, timing, usage and observed attempts. It excludes request credentials, provider headers containing credentials and signed state.
 
@@ -106,7 +106,7 @@ One unthrottled localhost Chromium profile recorded a 49 ms page load for each i
 
 Groq publishes baseline Free Plan limits for this model of 30 requests/minute, 1,000 requests/day, 8,000 tokens/minute and 200,000 tokens/day. The limits operate at organisation level and the actual account can differ. The selected analysis calls consumed about 1.8–2.5k total tokens each. Clarification used about 1.9–2.35k. Both routes use one call normally, with one bounded retry for transient or malformed output. Coverage is local. Short and long analysis completion budgets are 3,000 and 4,600, and clarification is capped at 2,000. The server attempt budgets are 22 and 15 seconds, and the browser request cap is 45 seconds. Clarification sends the original request, the latest client answer and compact prior-decision context. Back-to-back users can hit the token ceiling before the request ceiling. [GroqCloud rate limits](https://console.groq.com/docs/rate-limits)
 
-Before opening the public judging link:
+At the time of this audit, the release checklist was:
 
 1. Configure the free GroqCloud project, model and a dedicated random `BRIEFREADY_STATE_SECRET` as server environment variables. Check the account’s actual quota and verify the hosted health and live route.
 2. Use the repository’s verified `npm run build` on a supported Node runtime. Verify the chosen host’s execution duration and deployment protection settings. Have a judge open the production URL in a private window and complete a fictional live workflow.
@@ -129,11 +129,11 @@ Before opening the public judging link:
 | --- | --- |
 | Core workflow · 30 | **30/30** for all eight steps demonstrated locally with the live provider |
 | Technical depth and reliability · 25 | **20/25** based on evidence linking, signed clarification state and bounded recovery. Deducted for remaining model and deployment controls |
-| Progress against the original plan · 20 | **Unscored.** Repository milestones are substantially implemented. The original Round 1 submission was unavailable |
+| Progress against the original plan · 20 | **Unscored in the original audit.** The proposal was located later and compared in ROUND2_PROGRESS.md |
 | Three meaningful planned improvements · 15 | **15/15** provisionally for three distinct, testable Round 3 proposals |
 | Usability · 10 | **8/10** for anonymous discovery, responsive operation and accessible controls, with some generic wording and no independent user or physical-device evaluation |
 
-Provisional subtotal **73/80 of scorable points**. This is an audit estimate. The hosted submission and the original Round 1 comparison remain unverified.
+Historical provisional subtotal **73/80 of scorable points**. This is the original audit estimate. It has not been rescored after deployment or the proposal comparison.
 
 ## Round 3 proposals
 
@@ -143,4 +143,4 @@ Provisional subtotal **73/80 of scorable points**. This is an audit estimate. Th
 
 ## Release follow-up
 
-The private original proposal was located after this audit and compared in [Round 2 progress](ROUND2_PROGRESS.md). The historical rubric subtotal above remains the original audit estimate. See the [release runbook](DEPLOYMENT.md) for the production gates and [verification report](TESTING.md) for the latest local checks.
+The private original proposal was located after this audit and compared in [Round 2 progress](ROUND2_PROGRESS.md). The final conflict patch is public and the hosted travel-agency analysis has been verified. The historical benchmark above was not recalculated for the patch. See the [production runbook](DEPLOYMENT.md) and [verification report](TESTING.md) for later evidence.

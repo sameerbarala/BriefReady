@@ -4,25 +4,25 @@
 | --- | --- | --- |
 | 1 | One Next.js project with strict TypeScript, lockfile and project instructions | Complete. npm installation and TypeScript checks passed |
 | 2 | Shared models, request schemas and response contracts | Complete. Type checks and Vitest schema tests passed |
-| 3 | GroqCloud by default, explicit OpenAI option and bounded API routes | Implemented. GroqCloud transport, both analysis routes and provider-aware health passed in controlled tests. Live credentials pending |
+| 3 | GroqCloud by default, explicit OpenAI option and bounded API routes | Complete. GroqCloud passed live local and hosted analysis checks, with clarification also verified locally |
 | 4 | Evidence verification and classifications | Complete. Domain tests cover exact, repeated, overlapping and invalid quotes |
 | 5 | Readiness, risks and client questions | Complete. Domain and browser tests cover score, ranking and deduplication |
 | 6 | Landing, input and results pages | Complete. Browser tests and visual inspection at desktop and mobile widths |
 | 7 | Editable brief, checklist, copy and exports | Complete. Browser tests cover edits, check state, clipboard, download and print view |
 | 8 | Client clarifications and conflict review | Complete. Integration and browser tests cover signed state, preserved edits and decision updates |
 | 9 | Accessible controls and responsive layout | Implemented. Desktop/mobile browser checks, visible focus styles and accessibility labels |
-| 10 | Error handling, regressions and dependency review | Complete. 50 Vitest and 8 Playwright tests passed. The initial npm audit reported zero advisories |
-| 11 | Production build and deployment setup | Build and local production smoke passed. Public deployment pending |
+| 10 | Error handling, regressions and dependency review | Complete. The final patch passed 156 Vitest tests and 14 Playwright tests. See the dated verification report for earlier results |
+| 11 | Production build and deployment setup | Complete. The GitHub repository and Vercel deployment are public. The owner verified the firewall before enabling AI credentials |
 | 12 | Setup, architecture, testing, feature audit and AI disclosure | Complete. See the companion documents |
 
-See the later audit below for local live-provider evidence and [Round 2 progress](ROUND2_PROGRESS.md) for the completed proposal comparison. Publication, public deployment, shared edge enforcement and physical-device verification remain open.
+See the later audit below for local live-provider evidence and [Round 2 progress](ROUND2_PROGRESS.md) for the completed proposal comparison. The deployed analysis and conflict smoke check passed. Physical-device and external user validation remain open. [Production runbook](DEPLOYMENT.md)
 
 
 ## Round 2 reliability follow-up
 
 - Added clause-level extraction guidance, deterministic coverage by project type, exact-evidence safeguards, and conflict handling after clarification.
 - Added 15 semantic regression cases and a separate credential-backed Groq evaluation harness.
-- Live semantic validation remains a release check. The deterministic replay covers the reported failure and downstream behavior.
+- The deterministic replay covers the reported failure and downstream behavior. Historical live evaluation used a small synthetic sample.
 
 ## Round 2 product refinement
 
@@ -33,8 +33,8 @@ See the later audit below for local live-provider evidence and [Round 2 progress
 
 ## Independent Round 2 audit
 
-- Rechecked anonymous production navigation and the eight mandatory workflow steps using a live GroqCloud result. The independent audit also exercised state preservation, clipboard, Markdown, print and hosted-build prerequisites.
+- Rechecked anonymous navigation and the eight mandatory workflow steps locally using a live GroqCloud result. The independent audit also exercised state preservation, clipboard, Markdown, print and hosted-build prerequisites.
 - Added milestone normalisation, downstream deduplication, targeted clarification of aliases, and conservative safeguards for explicit exclusions, conditional scope, numerical claims and contradictory dates or total project budgets.
-- Added 21 independent scenarios and a separate synthetic live harness. See `JUDGE_AUDIT.md` for evidence, model quality limits and the provisional rubric assessment. The original Round 1 submission was unavailable for comparison.
-- Public rollout remains pending. Configure shared edge throttling, server-only credentials, a dedicated signing secret and a judge-facing production smoke test.
+- Added 21 independent scenarios and a separate synthetic live harness. See `JUDGE_AUDIT.md` for evidence, model quality limits and the provisional rubric assessment. The original proposal was later located and compared in ROUND2_PROGRESS.md.
+- Public rollout is complete. The final source reconciliation patch keeps contradictory budgets and delivery dates open in the hosted travel example. See TESTING.md for observed production evidence.
 - Round 3 remains scoped to separate semantic evidence auditing, requirement dependency and blocked-development analysis, and versioned brief history with explicit conflict resolution.

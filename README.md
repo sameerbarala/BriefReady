@@ -4,13 +4,13 @@
 
 BriefReady helps freelancers and small teams turn a vague client message into an editable project brief. It surfaces open decisions about scope, deadlines, ownership and acceptance before they turn into development assumptions. Clients get focused questions they can answer in plain language.
 
-- Paste a request without signing in. Review Confirmed, Unclear and Missing decisions alongside the original text.
+- Paste a request without signing in and analyse it with GroqCloud. Review Confirmed, Unclear and Missing decisions alongside the original text.
 - **Evidence verification.** Select a quote to highlight its exact place in the request or a recorded answer. Exact matching establishes where the words came from. A reviewer still checks whether they support the claim.
-- **Scope-risk prioritisation.** See which open decisions could affect the scope, schedule or sign-off. Copy prioritised questions and track confirmed deliverables.
-- **Clarification with new evidence.** Record a client answer, review the changed decisions and keep the original text, manual edits and checklist state.
+- **Scope-risk prioritisation.** Use the readiness score and ranked risks to see which open decisions could affect scope, schedule or sign-off. Copy prioritised questions and track confirmed deliverables.
+- **Clarification with new evidence.** Review contradictory project budgets or delivery dates side by side. Record a client answer and keep the original evidence, manual edits and checklist state.
 - Copy the editable brief or checklist, download Markdown or print to PDF.
 
-**Public demo** — Pending verified production deployment. [Deployment and release gates](DEPLOYMENT.md)
+[Open BriefReady](https://briefready-beta.vercel.app) · [View source on GitHub](https://github.com/sameerbarala/BriefReady) · [Production verification and rate limiting](DEPLOYMENT.md)
 
 ## Architecture
 
@@ -49,13 +49,13 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-The production build uses Webpack. Playwright starts the compiled app and exercises desktop Chromium and Pixel 7 emulation. The release passed ESLint, TypeScript, the production build, 121 Vitest cases, 14 default Playwright cases and one separate live GroqCloud browser workflow. [Verification](TESTING.md) · [Independent judge audit](JUDGE_AUDIT.md)
+The production build uses Webpack. Playwright starts the compiled app and exercises desktop Chromium and Pixel 7 emulation. The final application patch passed ESLint, TypeScript, the production build and 170 automated tests (156 Vitest and 14 Playwright). Each default suite skipped two opt-in tests. The synthetic travel conflict passed through live GroqCloud locally and on the deployed analysis endpoint. [Verification](TESTING.md) · [Independent judge audit](JUDGE_AUDIT.md)
 
 ## Responsible AI and privacy
 
 The configured provider receives the request and relevant clarifications. GroqCloud is the default and its data terms apply. Remove unnecessary confidential details before submitting. BriefReady does not log client text or save it to a database. The working draft stays in the current tab and is lost on reload or navigation. Export useful work before leaving.
 
-Use the brief as a working draft. Exact quotes can still have the wrong interpretation, relevant decisions can be missed and readiness is a weighted heuristic. Conflict and coverage checks recognise common patterns, especially in English. A session accepts up to eight client answers. Provider free-tier pressure can cause throttling.
+Use the brief as a working draft. Exact quotes can still have the wrong interpretation, relevant decisions can be missed and readiness is a weighted heuristic. Conflict and coverage checks recognise common English wording and date and currency formats. A session accepts up to eight client answers. The public AI endpoints share a per-IP Vercel rate limit, and the provider free-tier quota is shared across the deployment.
 
 The solo participant led product and engineering work with substantial OpenAI Codex assistance. [Development and AI disclosure](AI_DISCLOSURE.md) · [Round 1 comparison](ROUND2_PROGRESS.md)
 
