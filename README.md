@@ -49,7 +49,7 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-The production build uses Webpack. Playwright starts the compiled app and exercises desktop Chromium and Pixel 7 emulation. The final application patch passed ESLint, TypeScript, the production build and 170 automated tests (156 Vitest and 14 Playwright). Each default suite skipped two opt-in tests. The synthetic travel conflict passed through live GroqCloud locally and on the deployed analysis endpoint. [Verification](TESTING.md) · [Independent judge audit](JUDGE_AUDIT.md)
+The production build uses Webpack. Playwright starts the compiled app and exercises desktop Chromium and Pixel 7 emulation. The Master Prompt 5.2 clarification patch passed ESLint, TypeScript, the production build and 204 automated tests (188 Vitest and 16 Playwright). Each default suite skipped two opt-in tests. The deployed 5.1 analysis and local 5.2 clarification were verified with distinct synthetic checks. [Verification](TESTING.md) · [Independent judge audit](JUDGE_AUDIT.md)
 
 ## Responsible AI and privacy
 

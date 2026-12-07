@@ -1,5 +1,31 @@
 # Verification report
 
+## BR-013 · Master Prompt 5.2 clarification
+
+The pre-patch analysis detected both conflicts in the synthetic clothing-store request. Its clarification parser required a currency marker in labelled amounts and treated wording such as “This replaces the earlier budget” as another active amount. The generated model patch could also add a warning by comparing the selected value with the old dispute. A fixture replay against the published code reproduced **Open → Conflict → Open** for the exact three answers. The explicit replacement also stayed open when submitted immediately after a fresh analysis. The original hosted model responses were unavailable. The signed-state and browser checks isolate backend resolution from question display.
+
+The patch uses the selected budget or milestone to interpret a clear approval. It normalizes equivalent amounts, infers a currency only from consistent quoted alternatives, keeps rejected or historical wording available, and compares later contradictions with the active commitment. A successful answer retires the associated conflict, question and risk while preserving unrelated work and recalculating readiness. Older signed states with prior unsuccessful attempts remain usable.
+
+- The three production answers resolve against their appropriate open states. After the first successful answer, the updated token correctly rejects a repeat submission to its closed question. A separate regression takes an older token containing the first two unsuccessful attempts and resolves it with the exact third answer.
+- Added 32 Vitest cases for currency forms, either original value, approved ranges, scoped allocations, ambiguous answers, short and explicit dates, combined answers, new contradictions, exact evidence and signed-state transitions. The new Chromium test ran on desktop and Pixel 7 emulation and verifies independent budget/date updates, current source selection, manual edits and checklist continuity.
+- ESLint, TypeScript, the Node.js 22 Webpack build and Git diff checks passed. The default suites passed **188 Vitest tests and 16 Playwright tests**, for **204 passing automated tests**, with two opt-in tests skipped in each suite.
+- The targeted clarification parser recognises common English approval patterns and full calendar dates. Unclear currency, yearless dates and unsupported wording can still need review.
+
+### Local live GroqCloud verification
+
+The 5.2 Webpack production build ran on localhost with `openai/gpt-oss-120b`. All six synthetic operations returned HTTP 200. Groups were spaced one provider quota window apart.
+
+| Operation | End-to-end | Observed result |
+| --- | ---: | --- |
+| Clothing-store analysis | 2.930 s | Both original disputes open, readiness 50% |
+| Clothing-store short budget answer | 1.144 s | ₹60,000 confirmed, deadline still open, readiness 64% |
+| Clothing-store explicit budget replacement from fresh analysis state | 1.262 s | ₹60,000 confirmed, original quotes retained, readiness 64% |
+| Clothing-store delivery replacement | 1.339 s | 28 February 2027 confirmed, both disputes cleared, readiness 77% |
+| Theatre portal analysis | 3.469 s | Separate GBP budget and March delivery conflicts, readiness 44% |
+| Theatre combined clarification | 1.305 s | £7,250 inferred from `7.25k` and 30 March 2027 confirmed, readiness 81% |
+
+The hosted record below covers the published 5.1 release. Master Prompt 5.2 is verified locally and awaits publication.
+
 ## Hosted verification · 6 December 2026
 
 | Evidence | Observed result |

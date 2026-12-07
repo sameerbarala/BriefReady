@@ -124,8 +124,11 @@ export function createApi(dependencies: Dependencies = live) {
       const source: Source = { id: `answer-${prior.clarifications.length + 1}`, kind: "clarification", questionId: question.id, text: input.answer };
       const messages = extractionMessages([...prior.sources, source], { prior: prior.requirements, targetKey, question: question.text });
       const output = await extractWithRetry(dependencies.provider(), messages, request.signal, { ...dependencies.timeouts, operation: "clarify" });
-      if (!output.isProjectRequest) throw new AppError("unrelated_answer", 422, "This answer could not be connected to the project. Check the answer and try again.");
-      return applyClarification(prior, output, source, question);
+      const next = applyClarification(prior, output.isProjectRequest ? output : { ...output, decisions: [], conflicts: [] }, source, question);
+      if (!output.isProjectRequest && next.clarifications.at(-1)?.outcome !== "resolved") {
+        throw new AppError("unrelated_answer", 422, "This answer could not be connected to the project. Check the answer and try again.");
+      }
+      return next;
     }),
   };
 }

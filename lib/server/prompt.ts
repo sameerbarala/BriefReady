@@ -15,7 +15,7 @@ export function extractionMessages(sources: Source[], clarification?: {
   prior: Requirement[]; targetKey: string; question: string;
 }) {
   const system = clarification
-    ? systemPrompt + "\nYou are processing the newest clarification only. Return a focused patch with the exact target key and preserve existing categories and keys where applicable, plus new decisions only if explicitly added by this answer. Leave title null and summary empty. Cite the new answer on each changed decision. Earlier answers are represented by exact quotes under prior decisions. A clear answer may explicitly settle more than one previously disputed budget or milestone; use each existing key and cite the new answer. Compare the answer with all prior confirmed commitments. Record proposed conflicts with both quotes, rather than overwriting prior commitments. If the answer does not resolve the question, keep it unclear or return no patch. An answer alone may be short, but it must meaningfully address the question."
+    ? systemPrompt + "\nYou are processing the newest clarification only. Return a focused patch with the exact target key and preserve existing categories and keys where applicable, plus new decisions only if explicitly added by this answer. Leave title null and summary empty. Cite the new answer on each changed decision. Earlier answers are represented by exact quotes under prior decisions. A clear answer may explicitly settle more than one previously disputed budget or milestone; use each existing key and cite the new answer. Interpret a terse numeric or calendar answer in the context of the exact question. Preserve its exact wording and infer an omitted currency only when the quoted alternatives use one currency. Separate active approvals from rejected or superseded amounts and dates. Compare new commitments only with the active evidence on prior confirmed decisions. Record proposed conflicts with both quotes, rather than overwriting prior commitments. If the answer does not resolve the question, keep it unclear or return no patch. An answer alone may be short, but it must meaningfully address the question."
     : systemPrompt;
 
   return [
@@ -25,8 +25,9 @@ export function extractionMessages(sources: Source[], clarification?: {
         .map(({ id, text }) => ({ id, text })),
       ...(clarification && { clarificationContext: {
         targetKey: clarification.targetKey, question: clarification.question,
-        prior: clarification.prior.map(({ key, category, description, status, intent, evidence }) => ({
-          key, category, description, status, intent, evidence: evidence.map(({ sourceId, quote, occurrence }) => ({ sourceId, quote, occurrence })),
+        prior: clarification.prior.map(({ key, category, description, status, intent, evidence, currentEvidenceCount, commitmentDisplay }) => ({
+          key, category, description, status, intent, ...(currentEvidenceCount && { currentEvidenceCount }),
+          ...(commitmentDisplay && { commitmentDisplay }), evidence: evidence.map(({ sourceId, quote, occurrence }) => ({ sourceId, quote, occurrence })),
         })),
       } }),
     }) },

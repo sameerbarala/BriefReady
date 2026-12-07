@@ -61,6 +61,7 @@ export const requirementSchema = proposedDecisionSchema.omit({ evidence: true })
   id: z.string(),
   evidence: z.array(evidenceSchema),
   reviewReason: z.string().nullable(),
+  commitmentDisplay: z.string().max(100).optional(),
   currentEvidenceCount: z.number().int().positive().max(4).optional(),
 });
 export const missingDecisionSchema = requirementSchema.extend({ status: z.literal("missing") });

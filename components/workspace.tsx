@@ -179,7 +179,8 @@ export function Workspace({ provider }: { provider: string | null }) {
           const resolved = next.questions.find(({ id }) => id === operation.questionId);
           const spans = next.requirements.find(({ id }) => id === resolved?.requirementId)?.evidence ?? [];
           setEvidence(spans);
-          setSourceId(spans.at(-1)?.sourceId ?? "request");
+          const answerSource = next.clarifications.at(-1)?.id;
+          setSourceId(spans.find(({ sourceId }) => sourceId === answerSource)?.sourceId ?? spans[0]?.sourceId ?? "request");
         }
         setNotice(repeated ? "That answer is already recorded. Add more detail to clarify this decision." : outcome === "conflict" ? "Answer recorded. Review the potential contradiction under Requirements." :
           outcome === "open" ? "Answer recorded. This decision still needs clarification." :

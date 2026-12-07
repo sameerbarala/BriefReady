@@ -1,9 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
 import { createApi } from "../../lib/server/api";
 import { AppError } from "../../lib/server/errors";
-import { demoRequest, launchAnswer, launchExtraction, websiteExtraction } from "../fixtures";
+import { shopAnswers, shopDeadline, shopExtraction, shopRequest } from "../clarification-fixtures";
+import { demoRequest, extraction, launchAnswer, launchExtraction, websiteExtraction } from "../fixtures";
 
-async function fixtureProvider(page: Page, failFirst = false) {
+async function fixtureProvider(page: Page, failFirst = false, initial = websiteExtraction, clarification = launchExtraction) {
   let calls = 0;
   const api = createApi({
     secret: () => "playwright-test-secret",
@@ -11,7 +12,7 @@ async function fixtureProvider(page: Page, failFirst = false) {
     provider: () => ({ extract: async (messages) => {
       calls += 1;
       if (failFirst && calls === 1) throw new AppError("provider_failure", 502, "The analysis provider is temporarily unavailable.");
-      return JSON.parse(messages[1].content).clarificationContext ? launchExtraction : websiteExtraction;
+      return JSON.parse(messages[1].content).clarificationContext ? clarification : initial;
     } }),
   });
   for (const endpoint of ["analyse", "clarify"] as const) {
@@ -148,4 +149,40 @@ test("filters decisions and supports keyboard navigation across responsive layou
     await expect(page.getByRole("tab", { name: "Edit brief" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Download Markdown" })).toBeVisible();
   }
+});
+
+test("resolves the budget and deadline separately without losing the edited draft or checklist", async ({ page }) => {
+  await fixtureProvider(page, false, shopExtraction, extraction([]));
+  await page.goto("/workspace");
+  await page.getByLabel("Client request", { exact: true }).fill(shopRequest);
+  await page.getByRole("button", { name: "Analyse Request" }).click();
+  await expect(page.getByRole("heading", { name: "Requirements", exact: true })).toBeVisible();
+  await page.getByRole("tab", { name: "Checklist", exact: true }).click();
+  const item = page.getByRole("checkbox", { name: "e-commerce website" });
+  await item.check();
+  await page.getByRole("tab", { name: "Edit brief", exact: true }).click();
+  const editor = page.getByRole("textbox", { name: "Brief Markdown" });
+  await editor.fill("# Keep my working brief");
+  await page.getByRole("tab", { name: "Questions", exact: true }).click();
+  const budget = page.locator("article.question").filter({ hasText: /₹60,000.*₹85,000/ });
+  const deadline = page.locator("article.question").filter({ hasText: /15 February 2027.*28 February 2027/ });
+  await budget.getByRole("button", { name: "Add client answer" }).click();
+  await page.getByLabel("Client answer", { exact: true }).fill(shopAnswers[0]);
+  await page.getByRole("button", { name: "Update brief" }).click();
+  await expect(budget.getByText("Resolved", { exact: true })).toBeVisible();
+  await expect(deadline.getByRole("button", { name: "Add client answer" })).toBeVisible();
+  await deadline.getByRole("button", { name: "Add client answer" }).click();
+  await page.getByLabel("Client answer", { exact: true }).fill(shopDeadline);
+  await page.getByRole("button", { name: "Update brief" }).click();
+  await expect(deadline.getByText("Resolved", { exact: true })).toBeVisible();
+  await page.getByRole("tab", { name: "Requirements", exact: true }).click();
+  await expect(page.getByRole("combobox", { name: "Source" })).toHaveValue("answer-2");
+  await page.getByRole("tab", { name: "Checklist", exact: true }).click();
+  await expect(item).toBeChecked();
+  await page.getByRole("tab", { name: "Edit brief", exact: true }).click();
+  await expect(editor).toHaveValue("# Keep my working brief");
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Reset to generated draft" }).click();
+  await expect(editor).toHaveValue(/₹60,000[\s\S]*28 February 2027/);
+  await expect(editor).not.toHaveValue(/₹85,000|15 February 2027/);
 });

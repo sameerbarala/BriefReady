@@ -11,7 +11,7 @@
 | 7 | Editable brief, checklist, copy and exports | Complete. Browser tests cover edits, check state, clipboard, download and print view |
 | 8 | Client clarifications and conflict review | Complete. Integration and browser tests cover signed state, preserved edits and decision updates |
 | 9 | Accessible controls and responsive layout | Implemented. Desktop/mobile browser checks, visible focus styles and accessibility labels |
-| 10 | Error handling, regressions and dependency review | Complete. The final patch passed 156 Vitest tests and 14 Playwright tests. See the dated verification report for earlier results |
+| 10 | Error handling, regressions and dependency review | Complete. The 5.2 clarification patch passed 188 Vitest tests and 16 Playwright tests. See the dated verification report for earlier results |
 | 11 | Production build and deployment setup | Complete. The GitHub repository and Vercel deployment are public. The owner verified the firewall before enabling AI credentials |
 | 12 | Setup, architecture, testing, feature audit and AI disclosure | Complete. See the companion documents |
 

@@ -1,3 +1,4 @@
+import { answerCommitment, inferBudgetCurrency, sameCommitment } from "./commitment-answer";
 import { clauses, evidenceConcern, exactSpan, isInstructionEvidence } from "./coverage";
 import { combineEvidence, dateMentions, datesDisagree, decisionTopic, timelineTopic } from "./decisions";
 import type { Conflict, Evidence, Requirement, Source } from "./models";
@@ -55,7 +56,7 @@ function statementParts(text: string) {
   return parts;
 }
 
-function statements(source: Source, target?: Topic): Statement[] {
+function statements(source: Source): Statement[] {
   return statementParts(source.text).flatMap((part) => {
     const text = part.text.trim();
     const absolute = part.start + part.text.indexOf(text);
@@ -66,25 +67,19 @@ function statements(source: Source, target?: Topic): Statement[] {
     let mentions: Mention[] = [];
     const budget = budgetLabel.exec(text);
     const milestone = timelineTopic(text);
-    const prefix = /^(?:(?:please\s+)?(?:confirmed|use|make it|it is)\s*[:,]?\s*)?/i;
-    const bareText = text.replace(prefix, "").replace(/,?\s+please$/i, "");
-    const bareValue = !target ? [] : target.category === "budget" ? amounts(bareText) : dates(bareText);
-    const bare = target && bareValue.length === 1 && bareValue[0].start === 0 && bareValue[0].end === bareText.length;
-    if (budget || (bare && target.category === "budget")) {
+    if (budget) {
       const details = allocationDetails.exec(text);
       const total = details ? text.slice(0, details.index) : text;
       if (allocatedBudget.test(total)) return [];
       topic = budgetTopic;
       mentions = amounts(total);
-      // Currency figures preceding a budget label are accepted only in concise answers.
-      if (budget && !target && mentions[0]?.start < budget.index) return [];
-    } else if (milestone || (bare && target.category === "timeline")) {
-      const fallback = target?.category === "timeline" && (!milestone || milestone.id === "delivery");
-      topic = fallback ? target : milestone ? { id: milestone.id, category: "timeline", title: milestone.title ?? "Milestone date" } : undefined;
+      if (mentions[0]?.start < budget.index) return [];
+    } else if (milestone) {
+      topic = { id: milestone.id, category: "timeline", title: milestone.title ?? "Milestone date" };
       mentions = dates(text);
     }
     if (!topic || !mentions.length) return [];
-    if (topic.category === "timeline" && !bare && topic.id === "delivery" &&
+    if (topic.category === "timeline" && topic.id === "delivery" &&
         !/\b(?:deliver\w*|hand[ -]?(?:off|over)|deadline|(?:complete[ds]?|finish(?:ed)?)\s+(?:by|on))\b/i.test(text)) return [];
     const revised = revision.test(text);
     const valueGap = mentions.length === 2 ? text.slice(mentions[0].end, mentions[1].start) : "";
@@ -108,9 +103,9 @@ function statements(source: Source, target?: Topic): Statement[] {
   });
 }
 
-function groups(source: Source, target?: Topic) {
+function groups(source: Source) {
   const byTopic = new Map<string, Statement[]>();
-  for (const statement of statements(source, target)) {
+  for (const statement of statements(source)) {
     const id = statement.topic.id;
     byTopic.set(id, [...(byTopic.get(id) ?? []), statement]);
   }
@@ -216,37 +211,62 @@ function singleCommitment(group: Group, source: Source) {
   return exactSpan(source, source.text.slice(start, end), start) ?? undefined;
 }
 
-export function resolveSourceConflicts(rows: Map<string, Requirement>, conflicts: Conflict[], source: Source, target?: Requirement) {
-  const targetTopic = target?.category === "budget" ? budgetTopic : target && decisionTopic(target);
-  const directTarget = targetTopic && target ? { ...targetTopic, title: targetTopic.title ?? target.description, category: target.category as Topic["category"] } : undefined;
-  const explicit = groups(source);
+export function resolveSourceConflicts(
+  rows: Map<string, Requirement>, conflicts: Conflict[], sources: Source[], source: Source, target?: Requirement,
+) {
+  const parts = statementParts(source.text);
   const addressed = new Set<string>();
-  const handled: Statement[] = [];
-  const original: Evidence[] = [];
+  const cleared = new Set<string>();
+  const introduced: Conflict[] = [];
+  const handled: Evidence[] = [];
   const topics = new Set<string>();
-  for (const conflict of conflicts) {
-    if (!conflict.id.startsWith(sourceConflict)) continue;
-    const row = [...rows.values()].find(({ id }) => conflict.requirementIds.includes(id));
-    if (!row) continue;
-    const topic = row.category === "budget" ? budgetTopic : decisionTopic(row);
+  const allRows = [...rows.values()];
+  for (const row of allRows) {
+    const related = conflicts.filter(({ requirementIds }) => requirementIds.includes(row.id));
+    const sourceDispute = related.find(({ id }) => id.startsWith(sourceConflict));
+    const tracked = row.status === "confirmed" && Boolean(row.currentEvidenceCount);
+    if (!sourceDispute && !tracked) continue;
+    const topic = row.category === "budget" ? budgetTopic : decisionTopic(row) && {
+      id: decisionTopic(row)!.id, category: "timeline" as const,
+    };
     if (!topic) continue;
+    const inferred = topic.category === "budget" ? inferBudgetCurrency([...row.evidence, ...(sourceDispute?.evidence ?? [])]) : undefined;
+    const targeted = row.id === target?.id;
+    const { current, evidence, conflicting } = answerCommitment(source, parts, topic, targeted, inferred);
+    if (sourceDispute) {
+      topics.add(topic.id);
+      handled.push(...sourceDispute.evidence, ...evidence);
+      if (!current) continue;
+      const priorAttempts = new Set(sources.filter((item) => item.questionId === `question-${row.key}`).map(({ id }) => id));
+      for (const conflict of conflicts) {
+        const linkedElsewhere = conflict.requirementIds.some((id) => id !== row.id && allRows.some((other) => other.id === id));
+        const sameDispute = conflict.evidence.some((span) => sourceDispute.evidence.some((original) => overlaps(span, original))) &&
+          conflict.evidence.every((span) => priorAttempts.has(span.sourceId) || sourceDispute.evidence.some((original) => overlaps(span, original)));
+        if (conflict.id === sourceDispute.id || (!linkedElsewhere && (related.includes(conflict) || sameDispute))) cleared.add(conflict.id);
+      }
+      rows.set(row.key, { ...row, status: "confirmed", intent: "required", question: "",
+        needsReview: false, reviewReason: null, currentEvidenceCount: 1, commitmentDisplay: current.display,
+        evidence: combineEvidence([current.evidence, ...row.evidence, ...sourceDispute.evidence, ...evidence]),
+      });
+      addressed.add(row.id);
+      continue;
+    }
+    if (!evidence.length) continue;
+    const active = row.evidence[0];
+    const activeSource: Source = { id: active.sourceId, kind: "clarification", questionId: null, text: row.commitmentDisplay ? `Approved budget range: ${row.commitmentDisplay}` : active.quote };
+    const effective = answerCommitment(activeSource, [{ text: activeSource.text, start: 0 }], topic, true, inferred).current;
+    if (!effective) continue;
     topics.add(topic.id);
-    const group = explicit.find(({ topic: other }) => other.id === topic.id) ??
-      (row.id === target?.id && directTarget && !explicit.length ? groups(source, directTarget).find(({ topic: other }) => other.id === topic.id) : undefined);
-    if (group) handled.push(...group.statements);
-    original.push(...conflict.evidence);
-    const current = group && singleCommitment(group, source);
-    if (!current) continue;
-    rows.set(row.key, { ...row, status: "confirmed", intent: "required", question: "",
-      needsReview: false, reviewReason: null, currentEvidenceCount: 1,
-      evidence: combineEvidence([current, ...row.evidence]),
-    });
-    addressed.add(row.id);
+    handled.push(...evidence, active);
+    if (conflicting || (current && !sameCommitment(current.values, effective.values))) {
+      introduced.push({ id: `${sourceConflict}${row.id}-${source.id}`, requirementIds: [row.id],
+        explanation: "The latest answer conflicts with the currently confirmed commitment.",
+        evidence: combineEvidence([active, ...evidence]) });
+    }
   }
   return {
-    addressed,
-    coveredBySourceConflict: (span: Evidence) =>
-      handled.some((statement) => intersectsValue(span, statement)) || original.some((evidence) => overlaps(span, evidence)),
+    addressed, cleared, introduced,
+    coveredBySourceConflict: (span: Evidence) => handled.some((evidence) => overlaps(span, evidence)),
     handledTopic: (row: Requirement) => row.category === "budget"
       ? topics.has(budgetTopic.id) && !allocatedBudget.test([row.description, ...row.evidence.map(({ quote }) => quote)].join(" "))
       : topics.has(decisionTopic(row)?.id ?? ""),

@@ -38,7 +38,8 @@ const numericValues = (text: string) => [...text.matchAll(/\d+(?:[,.]\d+)*/g)].m
 const deliverableCategories: Category[] = ["scope", "deliverables", "features", "integrations"];
 const slugToId = (key: string) => `decision-${key}`;
 const questionId = (key: string) => `question-${key}`;
-const supportedText = ({ category, evidence, currentEvidenceCount }: Requirement) => {
+const supportedText = ({ category, evidence, currentEvidenceCount, commitmentDisplay }: Requirement) => {
+  if (commitmentDisplay) return commitmentDisplay;
   if (currentEvidenceCount) return evidence.slice(0, currentEvidenceCount).map(({ quote }) => quote).join(" / ");
   const current = category === "timeline" && evidence[0]?.sourceId !== "request"
     ? evidence.filter(({ sourceId }) => sourceId === evidence[0]?.sourceId) : evidence;
@@ -309,11 +310,12 @@ export function applyClarification(
   const rows = new Map(prior.requirements.map((row) => [row.key, row]));
   const knownIds = new Set(prior.requirements.map(({ id }) => id));
   const target = prior.requirements.find(({ id }) => id === question.requirementId);
-  const { addressed, coveredBySourceConflict, handledTopic } = resolveSourceConflicts(rows, prior.conflicts, source, target);
-  const priorConflicts = prior.conflicts.filter(({ requirementIds }) => !requirementIds.some((id) => addressed.has(id)));
-  const newConflicts = groundConflicts(extraction, sources, source.id)
+  const { addressed, cleared, introduced, coveredBySourceConflict, handledTopic } =
+    resolveSourceConflicts(rows, prior.conflicts, prior.sources, source, target);
+  const priorConflicts = prior.conflicts.filter(({ id }) => !cleared.has(id));
+  const newConflicts = [...introduced, ...groundConflicts(extraction, sources, source.id)
     .filter(({ evidence, requirementIds }) => evidence.some(({ sourceId }) => sourceId === source.id) &&
-      !requirementIds.some((id) => addressed.has(id)) && !evidence.every(coveredBySourceConflict));
+      !requirementIds.some((id) => addressed.has(id)) && !evidence.every(coveredBySourceConflict))];
   const affected = new Set(newConflicts.flatMap(({ requirementIds }) => requirementIds));
   for (const candidate of extraction.decisions) {
     let previous = rows.get(candidate.key);
@@ -392,7 +394,7 @@ export function applyClarification(
   const clarification: Clarification = { ...source, kind: "clarification", questionId: question.id, question: question.text, outcome };
   return {
     ...prior, sources, requirements, conflicts, summary: groundedSummary(requirements, extraction.summary, sources), clarifications: [...prior.clarifications, clarification],
-    resolved: [...prior.resolved, ...resolvedQuestions.map((item): ClientQuestion => ({
+    resolved: [...prior.resolved.filter((old) => !resolvedQuestions.some(({ id }) => id === old.id)), ...resolvedQuestions.map((item): ClientQuestion => ({
       ...item, requirementId: item.id === question.id && updated ? updated.id : item.requirementId, status: "resolved",
     }))],
   };
