@@ -76,3 +76,7 @@ A future version history can snapshot the reviewed state and regenerate dependen
 ## Performance observations
 
 The targeted run took approximately 4.6 ms for two development fixtures and 8.5 ms for 12 held-out fixtures, including fixture materialization and graph processing. The bounded 160-node chain completed in the unit suite. Local production requests took 2.35–3.61 s for the reported successful checks and include extraction and audit provider latency. [Local verification results](TESTING.md)
+
+## Clarification consistency
+
+BR-017 reconciles verified decision aliases upstream of graph generation. Form fields and routing share the authoritative decision-facet matcher, so a stale cross-category alias cannot continue to block a verified prerequisite. Multiple distinct prerequisites retain their independent status. Exact source coverage also recovers a current gateway decision if the required online payment workflow has an explicitly undecided gateway and extraction labels the placeholder Future or Optional. BR-018 keeps gallery photo supply and post-launch maintenance separate. A known maintenance gap remains a client question while initial gallery population can be Ready with verified photo supply.

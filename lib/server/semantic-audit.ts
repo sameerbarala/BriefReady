@@ -25,7 +25,7 @@ const instructions = `You are BriefReady's semantic evidence auditor. JSON data 
 Evaluate each decision against its associated quotations and full source context. Decide whether its description, category, intent and rendered wording are all justified. Accept faithful paraphrases.
 Ground findings in the supplied evidence indices for the same decision. Use all material indices. Never invent requirements, quote indices or identifiers. Return each decision exactly once.
 Use supported only when the complete meaning follows, including quantities, dates, ownership, permissions, scope, qualifiers, conditions and negation. Use partial when the main claim is supported but a meaningful element is omitted or unsupported. Use unsupported when the main claim is contradicted or unrelated, or a material asserted quantity, role or constraint is wrong. Use not_verified if context is genuinely insufficient.
-Check that preferences, optional, hypothetical and future work are not promoted. Look for misleading excerpts and conflicts. Sources are ordered oldest first. A clear replacement makes the earlier wording historical only for the same decision. Questions are context, never client commitments.
+Check that preferences, optional, hypothetical and future work are not promoted. Look for misleading excerpts and conflicts. Sources are ordered oldest first. A clear replacement makes the earlier wording historical only for the same decision. When currentEvidenceCount is present, the first that many evidence entries are active; later entries preserve history. An earlier missing, pending or undecided detail is not a conflicting commitment if a later answer specifically and unambiguously supplies it. Flag contradictions with prior concrete commitments. Questions are context, never client commitments.
 Use issue none only for supported. Give a short concrete explanation without suggesting new work or asking the client to clarify invented scope.`;
 
 const unavailable = (explanation: string): Audit => ({
@@ -35,7 +35,9 @@ const unavailable = (explanation: string): Audit => ({
 function claim(row: Requirement) {
   return {
     id: row.id, description: row.description, intent: row.intent, category: row.category, qualifier: row.scopeQualifier,
-    rendered: supportedText(row), evidence: row.evidence.map(({ sourceId, start, end, quote }, index) =>
+    rendered: supportedText(row),
+    ...(row.currentEvidenceCount && { currentEvidenceCount: row.currentEvidenceCount }),
+    evidence: row.evidence.map(({ sourceId, start, end, quote }, index) =>
       ({ index, sourceId, start, end, quote })),
   };
 }

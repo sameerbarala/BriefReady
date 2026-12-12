@@ -284,6 +284,8 @@ function explicitClause(text: string): Pick<Requirement, "category" | "intent" |
 
 // Keep the two decisions separate when one explicit open clause names both.
 const openShippingTerms = /\bshipping zones? and delivery charges? (?:are|remain) (?:not (?:decided|set)|undecided|open|to be (?:decided|confirmed)|tbd)\b/i;
+const openGateway = /\bpayment (?:gateway|provider|processor) (?:has not been selected|is (?:undecided|not (?:chosen|selected)|to be (?:chosen|selected)))\b/i;
+const gatewaySubject = /\bpayment (?:gateway|provider|processor)\b/i;
 const shippingDecisions = [
   { key: "shipping-zones", description: "Shipping zones", question: "Which shipping zones should the store serve?",
     subject: /\b(?:shipping (?:zones?|regions?|areas?)|delivery regions?)\b/i },
@@ -383,6 +385,24 @@ export function completeCoverage(rows: Requirement[], source: Source, protectedI
   const text = sourceClauses.map((clause) => clause.text).join(". ");
   const recovered = new Map<string, Requirement>();
   const unresolvedSourceContext = sourceClauses.some(({ text }) => historical.test(text));
+  const gatewayScopeQualified = sourceClauses.some(({ text }) => gatewaySubject.test(text) &&
+    (openScope.test(text) || exclusion.test(text) || explicitClause(text)?.intent === "future"));
+  if (!unresolvedSourceContext && !gatewayScopeQualified && hasConfirmedFeature(rows, /\b(?:online payments?|pay online)\b/i)) {
+    const gateway = sourceClauses.find(({ text, end }) => text.trim().length <= 500 &&
+      openGateway.test(text) && !openScope.test(text) && !exclusion.test(text) &&
+      !source.text.slice(end).trimStart().startsWith("?"));
+    if (gateway) {
+      const quote = gateway.text.trim();
+      const evidence = exactSpan(source, quote, gateway.start + gateway.text.indexOf(quote));
+      if (evidence) for (const row of rows) {
+        const subject = row.description + " " + row.key.replaceAll("-", " ");
+        if (row.status !== "missing" || protectedIds.has(row.id) || !gatewaySubject.test(subject) ||
+            /\b(?:backup|future|fallback|optional|secondary)\b/i.test(subject) ||
+            (row.intent !== "future" && row.intent !== "optional")) continue;
+        recovered.set(row.id, { ...row, status: "unclear", intent: "undecided", evidence: [evidence] });
+      }
+    }
+  }
   // Recover whole clauses so a substring cannot lose a threshold, actor or qualifier.
   // A partial match is merged only when a single grounded decision covers the clause.
 

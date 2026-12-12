@@ -1,5 +1,6 @@
 import type { DependencyEdge, DependencyGraph, DependencyNode } from "./dependency-graph";
 import type { Requirement } from "./models";
+import { decisionFacets } from "./reconciliation";
 
 type Activity = { id: string; label: string; purpose: string; decisions?: readonly string[]; after?: readonly string[] };
 type Profile = {
@@ -134,11 +135,15 @@ export function buildDependencyGraph(requirements: readonly Requirement[]): Depe
     if (!anchors.length || excluded) continue;
 
     const slots = new Map(Object.entries(profile.slots).map(([slot, pattern]) => {
-      const matches = requirements.filter((row) =>
-        current(row) && pattern.test(`${row.key.replaceAll("-", " ")} ${row.description}`) &&
-        (row.status === "missing" || currentQuotes(row).some(({ quote }) => pattern.test(quote)) ||
-          // A targeted clarification can use different wording and retains the original decision ID.
-          currentQuotes(row).some(({ sourceId }) => sourceId !== "request")));
+      const matches = requirements.filter((row) => {
+        const topics = decisionFacets(row);
+        if (slot === "images" && topics.length === 1 && topics[0] === "gallery-maintenance") return false;
+        if ((slot === "fields" && topics.includes("form-fields")) || (slot === "destination" && topics.includes("form-routing"))) return true;
+        return current(row) && pattern.test(`${row.key.replaceAll("-", " ")} ${row.description}`) &&
+          (row.status === "missing" || currentQuotes(row).some(({ quote }) => pattern.test(quote)) ||
+            // A targeted clarification can use different wording and retains the original decision ID.
+            currentQuotes(row).some(({ sourceId }) => sourceId !== "request"));
+      });
       const specific = matches.filter(({ key, status }) => status !== "missing" || !key.startsWith("coverage-"));
       return [slot, specific.length ? specific : matches] as const;
     }));

@@ -1,3 +1,4 @@
+import { reconcileVerifiedDecisions } from "../reconciliation";
 import { z } from "zod";
 import { applyClarification, deriveAnalysis, initialSnapshot, type AnalysisSnapshot } from "../analysis";
 import {
@@ -92,7 +93,7 @@ export function createApi(dependencies: Dependencies = live) {
       try {
         dependencies.guard(request);
         const secret = dependencies.secret();
-        const snapshot = await action(request, secret);
+        const snapshot = reconcileVerifiedDecisions(await action(request, secret));
         const state = sealState(snapshot, secret);
         if (state.length > 320_000) throw new AppError("analysis_too_large", 422, "This analysis has too many details. Try a more focused request.");
         return Response.json(deriveAnalysis(snapshot, state), { headers: uncacheable });
@@ -119,7 +120,7 @@ export function createApi(dependencies: Dependencies = live) {
     }),
     clarify: route(async (request, secret) => {
       const input = validated(clarificationInputSchema, await parseBody(request, maxBytes), `Enter a client answer between 1 and ${MAX_ANSWER.toLocaleString("en")} characters.`);
-      const prior = openState(input.state, secret);
+      const prior = reconcileVerifiedDecisions(openState(input.state, secret));
       const question = deriveAnalysis(prior).questions.find(({ id, status }) => id === input.questionId && status === "open");
       if (!question) throw new AppError("question_unavailable", 409, "This question is no longer open. Choose an unresolved question.");
       const lastAnswer = prior.clarifications.at(-1);

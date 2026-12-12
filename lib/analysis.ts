@@ -1,3 +1,4 @@
+import { clarificationAlias, explicitProviderAnswer } from "./reconciliation";
 import { inspectDependencies } from "./dependency-graph";
 import { buildDependencyGraph } from "./dependency-profiles";
 import { dependencySummary } from "./dependency-summary";
@@ -325,16 +326,25 @@ export function applyClarification(
     .filter(({ evidence, requirementIds }) => evidence.some(({ sourceId }) => sourceId === source.id) &&
       !requirementIds.some((id) => addressed.has(id)) && !evidence.every(coveredBySourceConflict))];
   const affected = new Set(newConflicts.flatMap(({ requirementIds }) => requirementIds));
-  for (const candidate of extraction.decisions) {
+  const candidates = extraction.decisions.length ? extraction.decisions : explicitProviderAnswer(target, source);
+  for (const candidate of candidates) {
     let previous = rows.get(candidate.key);
     // Existing signed sessions retain their category and decision identity.
-    if (previous && candidate.category !== previous.category &&
-        !(previous.category === "design" && ["features", "constraints", "objective"].includes(candidate.category)) &&
-        !(previous.category === "acceptance" && ["design", "constraints", "objective"].includes(candidate.category))) continue;
     let row = groundDecision(candidate, sources, previous?.category);
     if (!row || row.status === "missing" || handledTopic(row)) continue;
     const currentEvidence = row.evidence.filter(({ sourceId }) => sourceId === source.id);
     if (!currentEvidence.length || currentEvidence.every(coveredBySourceConflict)) continue;
+    const groundedPatch = { ...row, evidence: currentEvidence };
+    const alias = clarificationAlias(groundedPatch, prior.requirements, target);
+    const targetsEquivalentOpenKey = previous && alias?.id === target?.id && previous.id !== alias?.id &&
+      previous.status !== "confirmed" && clarificationAlias(groundedPatch, prior.requirements, previous)?.id === previous.id;
+    if (alias && (!previous || targetsEquivalentOpenKey)) {
+      previous = alias;
+      row = { ...row, id: alias.id, key: alias.key, category: alias.category };
+    }
+    if (previous && candidate.category !== previous.category && previous.id !== alias?.id &&
+        !(previous.category === "design" && ["features", "constraints", "objective"].includes(candidate.category)) &&
+        !(previous.category === "acceptance" && ["design", "constraints", "objective"].includes(candidate.category))) continue;
     const topic = decisionTopic(row);
     const evidenceTopic = timelineTopic(currentEvidence.map(({ quote }) => quote).join(" "));
     if (topic && evidenceTopic && topic.id !== evidenceTopic.id && evidenceTopic.id !== "delivery") continue;

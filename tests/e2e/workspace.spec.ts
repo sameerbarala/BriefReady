@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { createApi } from "../../lib/server/api";
 import type { AuditMessages } from "../../lib/server/semantic-audit";
@@ -7,7 +8,9 @@ import { inventoryFixture } from "../coverage-cases";
 import { auditSupported, dependencyInitial, dependencyRequest, fieldsAnswer, fieldsExtraction } from "../dependency-fixtures";
 import { decision, demoRequest, extraction, launchAnswer, launchExtraction, websiteExtraction } from "../fixtures";
 
-async function fixtureProvider(page: Page, failFirst = false, initial = websiteExtraction, clarification = launchExtraction,
+import { travelExtraction, travelFieldPatch, travelFields, travelRequest, travelRouting, travelRoutingPatch } from "../reconciliation-fixtures";
+
+async function fixtureProvider(page: Page, failFirst = false, initial = websiteExtraction, clarification: typeof launchExtraction | ((key: string) => typeof launchExtraction) = launchExtraction,
   audit?: (messages: AuditMessages, signal: AbortSignal) => Promise<unknown>) {
   let calls = 0;
   const api = createApi({
@@ -16,7 +19,8 @@ async function fixtureProvider(page: Page, failFirst = false, initial = websiteE
     provider: () => ({ audit, extract: async (messages) => {
       calls += 1;
       if (failFirst && calls === 1) throw new AppError("provider_failure", 502, "The analysis provider is temporarily unavailable.");
-      return JSON.parse(messages[1].content).clarificationContext ? clarification : initial;
+      const targetKey = JSON.parse(messages[1].content).clarificationContext?.targetKey;
+      return targetKey ? typeof clarification === "function" ? clarification(targetKey) : clarification : initial;
     } }),
   });
   for (const endpoint of ["analyse", "clarify"] as const) {
@@ -339,4 +343,69 @@ test("keeps other views available with empty or malformed dependency data", asyn
   await expect(page.getByText(/Dependency data could not be validated/)).toBeVisible();
   await page.getByRole("tab", { name: "Requirements" }).click();
   await expect(page.getByRole("heading", { name: "Print leaflet" })).toBeVisible();
+});
+
+test("retires the duplicate travel destination after two client answers", async ({ page }) => {
+  await fixtureProvider(page, false, travelExtraction,
+    (key) => key === "booking-form-fields" ? travelFieldPatch : travelRoutingPatch, auditSupported);
+  const tab = (name: string) => page.getByRole("tab", { name, exact: true });
+  const questions = page.locator("article.question");
+  const destination = questions.filter({ hasText: "Who should receive enquiry form submissions" });
+  const alias = questions.filter({ hasText: "Where should booking form submissions be sent?" });
+  const graphStatus = async (label: string, status: string) => {
+    const activities = page.getByRole("list", { name: "Activities" });
+    await expect(activities.getByRole("button", { name: `${label} ${status}`, exact: true })).toBeVisible();
+  };
+  const answer = async (question: ReturnType<Page["locator"]>, text: string) => {
+    await question.getByRole("button", { name: "Add client answer" }).click();
+    await page.getByLabel("Client answer", { exact: true }).fill(text);
+    await page.getByRole("button", { name: "Update brief" }).click();
+    await expect(question.getByText("Resolved", { exact: true })).toBeVisible();
+  };
+
+  await page.goto("/workspace");
+  await page.getByLabel("Client request", { exact: true }).fill(travelRequest);
+  await page.getByRole("button", { name: "Analyse Request" }).click();
+  await tab("Checklist").click();
+  const item = page.getByRole("checkbox", { name: "six-page travel agency website", exact: true });
+  await item.check();
+  await tab("Edit brief").click();
+  const editor = page.getByRole("textbox", { name: "Brief Markdown" });
+  await editor.fill("# Preserve my travel notes");
+  await tab("Questions").click();
+  await expect(alias.getByText("Open", { exact: true })).toBeVisible();
+  await expect(page.getByText("Who will maintain and update the gallery after launch?", { exact: true })).toBeVisible();
+  await answer(questions.filter({ hasText: "What should the booking form collect?" }), travelFields);
+  await tab("Dependencies").click();
+  await page.getByRole("button", { name: "List", exact: true }).click();
+  await graphStatus("Build form interface", "Ready");
+  await graphStatus("Build form submission", "Blocked");
+  await tab("Questions").click();
+  await answer(destination, travelRouting);
+  await expect(alias.getByText("Resolved", { exact: true })).toBeVisible();
+  await expect(alias.getByRole("button", { name: "Add client answer" })).toHaveCount(0);
+  await tab("Requirements").click();
+  await expect(page.locator("#decision-booking-submission-destination")).toHaveCount(0);
+  await expect(page.locator("#decision-coverage-enquiry-form-recipient")).toBeVisible();
+  await tab("Scope risks").click();
+  await expect(page.getByText("Where should booking form submissions be sent?", { exact: true })).toHaveCount(0);
+  await tab("Evidence audit").click();
+  await expect(page.getByRole("button", { name: /enquiries@example.com.*Client answer 2/i })).toBeVisible();
+  await tab("Dependencies").click();
+  await page.getByRole("button", { name: "List", exact: true }).click();
+  await graphStatus("Build form submission", "Ready");
+  await graphStatus("Test the enquiry workflow", "Ready");
+  await graphStatus("Plan website structure", "Blocked");
+  await tab("Checklist").click();
+  await expect(item).toBeChecked();
+  await tab("Edit brief").click();
+  await expect(editor).toHaveValue("# Preserve my travel notes");
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Reset to generated draft" }).click();
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download Markdown" }).click();
+  const markdown = await readFile((await (await download).path())!, "utf8");
+  expect(markdown).toContain("enquiries@example.com");
+  expect(markdown).toContain("Test the enquiry workflow · Ready");
+  expect(markdown).not.toContain("Destination for booking form submissions");
 });

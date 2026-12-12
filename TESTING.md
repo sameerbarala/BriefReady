@@ -206,3 +206,31 @@ The 12 held-out reviewed-input briefs had 25 expected blocker-to-activity relati
 | E-commerce analysis after the shipping recovery fix | 200, 3.61 s | Product browsing was Ready. Gateway selection blocked payment integration and testing. Shipping zones and delivery charges both blocked shipping rules and tests. |
 
 The first store run surfaced only delivery charges. A fixture reproduces the omitted shipping-zones decision and verifies recovery of both independent decisions from an explicit open clause. The follow-up local production run used the regular provider route. Live smoke checks are observations from fictional requests and are separate from the held-out scores. To repeat a live smoke check, run `npm run build` and `npm run start` with the existing server environment, submit a fictional dependency sample in the workspace, and open Dependencies before and after answering an open question.
+
+## BR-017 and BR-018 verification
+
+The BR-017 fixture uses the exact travel request and answers, with representative provider rows. It reproduces the stale Integrations alias under baseline commit `e51142a` after the Features question has been marked Resolved. It also covers providers returning either existing key or a new alias. The original provider payload from manual testing was unavailable. BR-018 checks that the confirmed photo assignment leaves a maintenance-only question. Unit fixtures also check separate named forms, email reliability, payment methods, conflicts, audit failure and duplicate submissions. Desktop and mobile browser fixtures inspect Requirements, Questions, Scope risks, Evidence audit, Dependencies and Checklist. They verify preserved manual edits and the Markdown export. Existing browser regressions cover print and PDF.
+
+### Exact travel request with local production GroqCloud
+
+| Step | HTTP | Form interface | Form submission | Workflow testing | Readiness |
+| --- | --- | --- | --- | --- | --- |
+| Initial analysis | 200 (4.05 s) | Blocked | Blocked | Blocked | 41% |
+| Client confirms fields | 200 (2.58 s) | Ready | Blocked | Blocked | 47% |
+| Client confirms destination | 200 (2.58 s) | Ready | Ready | Ready | 59% |
+
+After the second answer, the API returned eight Confirmed and five Missing requirements. Both destination questions were Resolved against one supported requirement. The page-structure blocker and gallery maintenance question remained open. The gallery stayed Ready. The live provider labelled the budget as a maximum in the requirement title, while the generated brief preserved the original fixed-total quote. The first unpaced smoke encountered provider HTTP 429. Subsequent requests were paced to respect quota.
+
+### Dependency evaluation
+
+The unchanged 12-brief reviewed-input evaluation retained 25 correct matches, zero missed and zero extra. Precision and recall were both 100%. The two development cases retained 8/8 matches. The targeted held-out pass took about 5.0 ms including fixture materialization and graph processing.
+
+### Final local checks
+
+Node.js 22.24.0 passed ESLint, TypeScript and the Webpack production build. The default suites passed **244 Vitest tests** and **28 Playwright tests**, totalling **272 passing checks**. They skipped five opt-in Vitest tests and two opt-in Playwright tests. Playwright used installed Chrome, desktop and Pixel 7 profiles, and two workers. `git diff --check` passed in the target checkout.
+
+### Bookshop provider clarification
+
+On the final local production build, the fictional bookshop analysis returned HTTP 200 in 3.26 s. The payment processor was Missing and both integration and testing were Blocked. “Use Stripe to process online card payments” returned HTTP 200 in 2.37 s. The existing processor ID became Confirmed and Supported, the question became Resolved and both activities became Ready. The Visa-only constraint stayed Confirmed and Supported.
+
+Earlier store smoke runs also exposed a Future label on an explicitly undecided gateway, a Partial audit that treated the earlier pending wording as contradictory, and an unrelated-answer response for a valid reply. Fixture tests cover exact scope recovery, active versus historical evidence and the audit-backed fallback when extraction returns no patch.
