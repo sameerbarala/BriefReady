@@ -282,6 +282,15 @@ function explicitClause(text: string): Pick<Requirement, "category" | "intent" |
   }
 }
 
+// Keep the two decisions separate when one explicit open clause names both.
+const openShippingTerms = /\bshipping zones? and delivery charges? (?:are|remain) (?:not (?:decided|set)|undecided|open|to be (?:decided|confirmed)|tbd)\b/i;
+const shippingDecisions = [
+  { key: "shipping-zones", description: "Shipping zones", question: "Which shipping zones should the store serve?",
+    subject: /\b(?:shipping (?:zones?|regions?|areas?)|delivery regions?)\b/i },
+  { key: "delivery-charges", description: "Delivery charges", question: "What delivery charges apply to each shipping zone?",
+    subject: /\b(?:shipping|delivery) (?:fees?|rates?|charges?)\b/i },
+];
+
 export function completeCoverage(rows: Requirement[], source: Source, protectedIds: ReadonlySet<string>,
   missingEvidence = new Map<string, Evidence[]>()): Requirement[] {
   const added: Requirement[] = [];
@@ -346,6 +355,20 @@ export function completeCoverage(rows: Requirement[], source: Source, protectedI
           intent, question: confirmed ? "" : milestone?.title ? `What is the ${milestone.title.toLowerCase()}?` : rule.question,
           explanation: "", needsReview: Boolean(concern), reviewReason: concern, evidence: [span] });
       }
+    }
+  }
+  for (const clause of sourceClauses) {
+    const quote = clause.text.trim();
+    if (quote.length > 500 || !openShippingTerms.test(quote) || exclusion.test(quote) || openScope.test(quote) ||
+        historical.test(quote) || source.text.slice(clause.end).trimStart().startsWith("?")) continue;
+    const span = exactSpan(source, quote, clause.start + clause.text.indexOf(quote));
+    if (!span) continue;
+    for (const { key: topic, description, question, subject } of shippingDecisions) {
+      if (added.length >= maxCoverageRows || [...rows, ...added].some((row) =>
+          subject.test(`${row.key.replaceAll("-", " ")} ${row.description}`))) continue;
+      const key = uniqueKey(`coverage-${topic}`);
+      added.push({ key, id: `decision-${key}`, category: "integrations", description, question,
+        status: "unclear", intent: "undecided", evidence: [span], explanation: "", needsReview: false, reviewReason: null });
     }
   }
   const atomicQuality = [...independentlyCovered, ...added].filter((row) => row.status === "unclear");

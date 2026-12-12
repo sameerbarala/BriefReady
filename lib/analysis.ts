@@ -1,3 +1,6 @@
+import { inspectDependencies } from "./dependency-graph";
+import { buildDependencyGraph } from "./dependency-profiles";
+import { dependencySummary } from "./dependency-summary";
 import { budgetCeilingConflicts, reconcileCommitments, resolveSourceConflicts } from "./commitments";
 import { completeCoverage, evidenceConcern, explicitExclusion, isBudgetMaximum, isInstructionEvidence, qualityExpectation, reconcileAuditedFeatureGaps, separateDesignModifier } from "./coverage";
 import { combineEvidence, dateMentions, datesDisagree, decisionTopic, normalise, plainDescription, timelineTopic } from "./decisions";
@@ -381,8 +384,9 @@ export function applyClarification(
       }
       continue;
     }
-    if (!previous || row.status === "confirmed") rows.set(row.key, previous && topic
-      ? { ...row, evidence: combineEvidence([...currentEvidence, ...previous.evidence]) }
+    if (!previous || row.status === "confirmed") rows.set(row.key, previous?.evidence.length
+      ? { ...row, currentEvidenceCount: currentEvidence.length,
+          evidence: combineEvidence([...currentEvidence, ...previous.evidence]) }
       : row);
   }
   newConflicts.push(...scopeConflicts([...rows.values()], source.id, [...priorConflicts, ...newConflicts], source.id));
@@ -478,8 +482,11 @@ export function deriveAnalysis(snapshot: AnalysisSnapshot, state = "") {
     reasons: risks.slice(0, 4).map(({ title }) => title),
     actions: questions.filter(({ status }) => status === "open").slice(0, 3).map(({ text }) => text),
   };
-  const markdown = buildBrief(snapshot.title, snapshot.requirements, deliverables.map(({ description }) => description), snapshot.conflicts, snapshot.summary);
-  return { ...snapshot, clarifications, risks, questions, deliverables, readiness, brief: { title: snapshot.title, markdown }, state };
+  const dependencyReport = inspectDependencies(buildDependencyGraph(requirements));
+  const dependencies = dependencyReport?.graph ?? null;
+  const markdown = buildBrief(snapshot.title, snapshot.requirements, deliverables.map(({ description }) => description), snapshot.conflicts, snapshot.summary)
+    + dependencySummary(dependencyReport);
+  return { ...snapshot, clarifications, risks, questions, deliverables, readiness, dependencies, brief: { title: snapshot.title, markdown }, state };
 }
 
 const markdownText = (text: string) => text.replace(/[\t\r\n]+/g, " ").replace(/[\\<>&`*_\[\]]/g, "\\$&");

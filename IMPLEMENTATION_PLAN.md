@@ -38,3 +38,7 @@ See the later audit below for local live-provider evidence and [Round 2 progress
 - Added 21 independent scenarios and a separate synthetic live harness. See `JUDGE_AUDIT.md` for evidence, model quality limits and the provisional rubric assessment. The original proposal was later located and compared in ROUND2_PROGRESS.md.
 - Public rollout is complete. The final source reconciliation patch keeps contradictory budgets and delivery dates open in the hosted travel example. See TESTING.md for observed production evidence.
 - Round 3 implements the separate semantic evidence auditor first. Requirement dependency and blocked-development analysis, and versioned brief history with explicit conflict resolution, are subsequent phases. [Round 3 progress](ROUND3_PROGRESS.md)
+
+## Round 3 dependency engine
+
+The second Round 3 commitment adds validated prerequisite graphs, direct and indirect blockers, question impact and a responsive workspace tab. It uses audited, reviewed scope and regenerates results after clarification. The profile evaluation and fixture, browser and local production checks are documented with the feature. The versioned history phase can use the stable decision IDs and reviewed-state boundary. [Dependency engine](DEPENDENCY_ENGINE.md)

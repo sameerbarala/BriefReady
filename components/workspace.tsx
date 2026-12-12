@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { ArrowRight, Clipboard, Copy, Download, FileText, ListChecks, LoaderCircle, MessageSquareText, Printer, RotateCcw, ScanText, ShieldCheck, TriangleAlert, X } from "lucide-react";
+import { ArrowRight, Clipboard, Copy, Download, FileText, GitFork, ListChecks, LoaderCircle, MessageSquareText, Printer, RotateCcw, ScanText, ShieldCheck, TriangleAlert, X } from "lucide-react";
 import { downloadBrief, submitAnalysis } from "../lib/client";
 import { MAX_REQUEST, type AnalysisResult, type Evidence } from "../lib/models";
 import { samples } from "../lib/samples";
 import { Checklist, Questions, Readiness, Requirements, Risks, SectionHead, SemanticAudit } from "./results";
+import { Dependencies } from "./dependencies";
 import { SourcePane } from "./source-pane";
 
 const views = [
@@ -14,6 +15,7 @@ const views = [
   { id: "checklist", label: "Checklist", icon: ListChecks },
   { id: "questions", label: "Questions", icon: MessageSquareText },
   { id: "audit", label: "Evidence audit", icon: ShieldCheck },
+  { id: "dependencies", label: "Dependencies", icon: GitFork },
   { id: "brief", label: "Edit brief", icon: FileText },
 ] as const;
 
@@ -98,6 +100,16 @@ export function Workspace({ provider }: { provider: string | null }) {
     const id = views[next].id;
     selectView(id);
     document.getElementById(`tab-${id}`)?.focus();
+  }
+
+  function openDependencyQuestion(id: string) {
+    selectView("questions");
+    setAnswerKey(id);
+    window.requestAnimationFrame(() => {
+      const field = document.getElementById("client-answer");
+      field?.focus({ preventScroll: true });
+      field?.scrollIntoView({ block: "center" });
+    });
   }
 
   function showEvidence(spans: Evidence[], selected = spans[0]) {
@@ -274,6 +286,8 @@ export function Workspace({ provider }: { provider: string | null }) {
               onAnswer={(id, value) => setAnswers((current) => ({ ...current, [id]: value }))} busy={!!pending}
               onSubmit={(questionId) => void run({ type: "clarify", questionId, answer: answers[questionId] })}
               onCopy={(text) => void copy(text ?? questionMessage(result.questions.filter(({ status }) => status === "open").map((question) => question.text)), text ? "Question" : "Client message")} />}
+            {view === "dependencies" && <Dependencies result={result} onDecision={reviewDecision}
+              onQuestion={openDependencyQuestion} onEvidence={showEvidence} />}
             {view === "brief" && <>
               <SectionHead title="Editable project brief" description="Review the generated draft and make it your own."
                 actions={<button type="button" className="button button-outline button-small" onClick={() => void copy(brief, "Brief")}><Copy size={15} /> Copy brief</button>} />

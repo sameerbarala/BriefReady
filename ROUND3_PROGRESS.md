@@ -53,4 +53,8 @@ The literal recovery rules cover common English forms. Indirect wording, compoun
 
 ## Remaining Round 3 work
 
-The Requirement Dependency Engine and Versioned Brief History with Explicit Conflict Resolution remain future phases. The dependency pass can consume the reviewed requirements and stable IDs after audit reconciliation. It should distinguish a source dispute from a draft claim held for evidence review and derive blockers from the same requirements used by readiness. Versioned history can retain audited snapshots and link claim changes with the same stable source IDs and offsets. The [auditor design and evaluation](SEMANTIC_AUDITOR.md) document lists the measured errors, provider limits and reproduction commands.
+Versioned Brief History with Explicit Conflict Resolution remains a future phase. It can retain audited snapshots, link revisions using stable source and decision IDs, and recompute dependencies from the adjudicated snapshot. The [auditor design and evaluation](SEMANTIC_AUDITOR.md) document lists the measured errors, provider limits and reproduction commands.
+
+## Requirement Dependency Engine
+
+Master Prompt 7 started from clean `main` at `f2ed3d5`, which contains BR-014 through BR-016. The second commitment now has a validated directed graph, an interactive Dependencies view and a generated-brief summary. It distinguishes intent, classification and audit verdict, shows direct and indirect blockers, and recalculates affected activities from reviewed state after clarification. The held-out reviewed-input evaluation identified 25 of 25 expected relationships with zero extra predictions across 12 briefs. Two development examples are measured separately. [Implementation and evaluation](DEPENDENCY_ENGINE.md) · [Verification](TESTING.md)

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { dependencyGraphSchema } from "./dependency-graph";
 
 export const MAX_REQUEST = 12_000;
 export const MAX_ANSWER = 2_000;
@@ -109,6 +110,7 @@ export const conflictSchema = z.object({
 export const analysisSchema = z.object({
   title: z.string(), summary: z.string(), sources: z.array(sourceSchema), requirements: z.array(requirementSchema), risks: z.array(riskSchema),
   questions: z.array(clientQuestionSchema), deliverables: z.array(deliverableSchema), readiness: readinessSchema,
+  dependencies: dependencyGraphSchema.nullable().optional().catch(null),
   brief: briefSchema, clarifications: z.array(clarificationSchema), conflicts: z.array(conflictSchema), state: z.string(),
 });
 export type Category = typeof categories[number];

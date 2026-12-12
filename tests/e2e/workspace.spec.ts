@@ -4,7 +4,8 @@ import type { AuditMessages } from "../../lib/server/semantic-audit";
 import { AppError } from "../../lib/server/errors";
 import { shopAnswers, shopDeadline, shopExtraction, shopRequest } from "../clarification-fixtures";
 import { inventoryFixture } from "../coverage-cases";
-import { demoRequest, extraction, launchAnswer, launchExtraction, websiteExtraction } from "../fixtures";
+import { auditSupported, dependencyInitial, dependencyRequest, fieldsAnswer, fieldsExtraction } from "../dependency-fixtures";
+import { decision, demoRequest, extraction, launchAnswer, launchExtraction, websiteExtraction } from "../fixtures";
 
 async function fixtureProvider(page: Page, failFirst = false, initial = websiteExtraction, clarification = launchExtraction,
   audit?: (messages: AuditMessages, signal: AbortSignal) => Promise<unknown>) {
@@ -272,4 +273,70 @@ test("shows recovered inventory clauses consistently across the workspace", asyn
   await page.getByRole("tab", { name: "Edit brief" }).click();
   const brief = page.getByRole("textbox", { name: "Brief Markdown" });
   await expect(brief).toHaveValue(/## Optional features[\s\S]*## Future scope[\s\S]*## Explicit exclusions[\s\S]*## Budget[\s\S]*₹40,000/);
+});
+
+test("inspects graph nodes and answers a dependency question without losing workspace edits", async ({ page }) => {
+  await fixtureProvider(page, false, dependencyInitial, fieldsExtraction, auditSupported);
+  await page.goto("/workspace");
+  await page.getByLabel("Client request", { exact: true }).fill(dependencyRequest);
+  await page.getByRole("button", { name: "Analyse Request" }).click();
+  await page.getByRole("tab", { name: "Checklist" }).click();
+  const item = page.getByRole("checkbox", { name: "a gallery", exact: true });
+  await item.check();
+  await page.getByRole("tab", { name: "Edit brief" }).click();
+  const editor = page.getByRole("textbox", { name: "Brief Markdown" });
+  await expect(editor).toHaveValue(/Dependency summary[\s\S]*Build form interface · Blocked/);
+  await editor.fill("# Manual delivery notes");
+  await page.getByRole("tab", { name: "Dependencies" }).click();
+  await page.getByLabel("Jump to a node").selectOption("activity:form-integration-test");
+  const detail = page.getByRole("region", { name: "Selected node details" });
+  await expect(detail.getByRole("heading", { name: "Indirect blockers" })).toBeVisible();
+  await expect(detail.getByText(/Inferred · This activity follows/).first()).toBeVisible();
+  await page.getByRole("button", { name: "List", exact: true }).click();
+  const activities = page.getByRole("list", { name: "Activities" });
+  await activities.getByRole("button", { name: /Build form interface/ }).click();
+  await expect(detail.getByRole("heading", { name: "Direct blockers" })).toBeVisible();
+  await detail.getByRole("button", { name: "Answer question about Form fields" }).click();
+  const answer = page.getByRole("textbox", { name: "Client answer" });
+  await expect(answer).toBeFocused();
+  await answer.fill(fieldsAnswer);
+  await page.getByRole("button", { name: "Update brief" }).click();
+  await expect(page.getByText(/Decision resolved/)).toBeVisible();
+  await page.getByRole("tab", { name: "Dependencies" }).click();
+  await page.getByRole("button", { name: "List", exact: true }).click();
+  await expect(activities.getByRole("button", { name: /Build form interface Ready/ })).toBeVisible();
+  await expect(activities.getByRole("button", { name: /Build form submission Blocked/ })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+  await page.getByRole("tab", { name: "Evidence audit" }).click();
+  await expect(page.getByRole("button", { name: /form fields are name and email.*Client answer 1/i })).toBeVisible();
+  await page.getByRole("tab", { name: "Checklist" }).click();
+  await expect(item).toBeChecked();
+  await page.getByRole("tab", { name: "Edit brief" }).click();
+  await expect(editor).toHaveValue("# Manual delivery notes");
+});
+
+test("keeps other views available with empty or malformed dependency data", async ({ page }) => {
+  let malformed = false;
+  const request = "Typeset a print leaflet.";
+  const api = createApi({ secret: () => "empty-dependency-test", guard: () => {},
+    provider: () => ({ extract: async () => extraction([decision("leaflet", "deliverables", "Print leaflet", "print leaflet")]) }) });
+  await page.route("**/api/analyse", async (route) => {
+    const response = await api.analyse(new Request(route.request().url(), {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: route.request().postData(),
+    }));
+    const result = await response.json();
+    await route.fulfill({ json: malformed ? { ...result, dependencies: { nodes: [], edges: ["invalid"] } } : result });
+  });
+  await page.goto("/workspace");
+  await page.getByLabel("Client request", { exact: true }).fill(request);
+  await page.getByRole("button", { name: "Analyse Request" }).click();
+  await page.getByRole("tab", { name: "Dependencies" }).click();
+  await expect(page.getByText(/too little reviewed scope/)).toBeVisible();
+  malformed = true;
+  await page.getByRole("button", { name: "Edit request" }).click();
+  await page.getByRole("button", { name: "Analyse Request" }).click();
+  await page.getByRole("tab", { name: "Dependencies" }).click();
+  await expect(page.getByText(/Dependency data could not be validated/)).toBeVisible();
+  await page.getByRole("tab", { name: "Requirements" }).click();
+  await expect(page.getByRole("heading", { name: "Print leaflet" })).toBeVisible();
 });

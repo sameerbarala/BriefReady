@@ -292,3 +292,39 @@ summary { cursor: pointer; padding: 4px 0; font-weight: 650; color: var(--indigo
   .print-brief { display: block; }
   .print-brief .brief-document { border: 0; padding: 0; color: black; }
 }
+
+.dependency-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .75rem 1.25rem;
+  margin: 1rem 0;
+}
+.dependency-counts dt { font-size: .85rem; }
+.dependency-counts dd { margin: 0; font-weight: 700; }
+.dependency-neighborhood {
+  border: 1px solid var(--border);
+  border-radius: .65rem;
+  padding: .8rem;
+}
+.dependency-neighborhood select {
+  display: block;
+  width: 100%;
+  margin: .35rem 0 .8rem;
+  padding: .4rem;
+  border: 1px solid var(--border);
+  border-radius: .35rem;
+}
+.dependency-columns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .6rem; }
+.dependency-columns h3 { font-size: .9rem; margin-bottom: .4rem; }
+.dependency-branch { display: flex; align-items: center; gap: .25rem; margin-bottom: .3rem; }
+.dependency-node { display: inline-grid; gap: .15rem; text-align: left; max-width: 100%; overflow-wrap: anywhere; }
+.dependency-node small { font-weight: 400; }
+.dependency-links { display: grid; gap: .5rem; margin: .4rem 0 1rem; padding-inline-start: 1.25rem; }
+.dependency-links li > span { display: block; }
+.dependency-detail { margin-top: 1rem; border-top: 1px solid var(--border); padding-top: .75rem; }
+.dependency-detail :is(h3, h4) { font-weight: 700; margin: .5rem 0 .25rem; }
+.dependency-detail .text-link { margin-inline-end: .65rem; text-align: left; }
+@media (max-width: 620px) {
+  .dependency-columns { grid-template-columns: 1fr; }
+  .dependency-branch > span { display: none; }
+}

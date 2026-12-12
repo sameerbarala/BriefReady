@@ -22,10 +22,10 @@
 
 The original proposal was reviewed privately. The comparison covers the original workflow, provider choice, added safeguards and deployment. [Round 1 comparison](ROUND2_PROGRESS.md)
 
-## Proposed Round 3 work
+## Round 3 work
 
 1. The Round 3 checkout includes a separate semantic evidence audit with claim-level verdicts, source navigation and a labelled provider evaluation. [Audit evidence and limitations](SEMANTIC_AUDITOR.md)
-2. Extend scope-risk rules to track dependencies across decisions and show why one unresolved decision blocks another.
+2. The Dependencies view shows inferred activities, verified decision prerequisites, transitive blockers and client-question impact. Clarifications regenerate the graph and the export summary. [Engine and evaluation](DEPENDENCY_ENGINE.md)
 3. Add explicit conflict adjudication and versioned brief snapshots with a side-by-side change view.
 
 [Production website](https://briefready-beta.vercel.app) · [Public source repository](https://github.com/sameerbarala/BriefReady) · [Deployment evidence](DEPLOYMENT.md)

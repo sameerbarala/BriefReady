@@ -19,6 +19,13 @@ export async function submitAnalysis(
   }
   const result = analysisSchema.safeParse(data);
   if (!result.success) throw new Error("The workspace received an incomplete result. Try again.");
+  const { dependencies, requirements } = result.data;
+  if (dependencies) {
+    const ids = new Set(requirements.map(({ id }) => id));
+    if (dependencies.nodes.some((node) => node.type === "decision" && !ids.has(node.requirementId))) {
+      return { ...result.data, dependencies: null };
+    }
+  }
   return result.data;
 }
 

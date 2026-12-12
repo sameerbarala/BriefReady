@@ -1,6 +1,6 @@
 # BriefReady
 
-**SoloByte · CodeAstra India 2026 · Round 2 — The Build**
+**SoloByte · CodeAstra India 2026 · Round 3**
 
 BriefReady helps freelancers and small teams turn a vague client message into an editable project brief. It surfaces open decisions about scope, deadlines, ownership and acceptance before they turn into development assumptions. Clients get focused questions they can answer in plain language.
 
@@ -62,7 +62,7 @@ The solo participant led product and engineering work with substantial OpenAI Co
 ## Round 3
 
 1. **Semantic Evidence Auditor** is implemented in the Round 3 checkout. [Design, limitations and measured evaluation](SEMANTIC_AUDITOR.md)
-2. **Requirement Dependency Engine** to explain which development activities depend on open decisions.
+2. **Requirement Dependency Engine** shows suggested activities, direct and indirect blockers, and the questions that affect the most work. [Dependency engine](DEPENDENCY_ENGINE.md)
 3. **Versioned Brief History and Conflict Resolution** to compare revisions and accept or reject conflicting instructions while preserving evidence.
 
 [Submission and acceptance criteria](ROUND2_SUBMISSION.md)

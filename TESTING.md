@@ -192,3 +192,17 @@ BRIEFREADY_JUDGE_LIVE_REPORT=/tmp/briefready-judge-live.jsonl node --env-file=.e
 ```
 
 To run browser accessibility assertions, set `BRIEFREADY_AXE_PATH` to a local axe-core `axe.min.js` copy. To run the bakery browser study separately, configure only the intended free GroqCloud project and set `BRIEFREADY_JUDGE_BROWSER_REPORT` to a writable JSON path. Run `npm run test:e2e -- --project=desktop --grep 'live bakery judge'` after building. Leave the opt-in variable unset for ordinary local checks. The test records synthetic data, response time and derived results. It omits the signed state. The live API harness also records actual model extractions, token usage and upstream attempts.
+
+## Round 3 dependency verification
+
+On 12 December 2026, Node.js 22.24.0 passed ESLint, TypeScript and the Webpack production build. The default suites passed **233 Vitest tests** and **26 Playwright tests** for **259 passing checks**. They skipped five opt-in Vitest tests and two opt-in Playwright tests. Browser verification used installed Chrome via `PLAYWRIGHT_CHROMIUM_EXECUTABLE` and two workers. Existing Round 2, audit and coverage regressions remained in the suites.
+
+The 12 held-out reviewed-input briefs had 25 expected blocker-to-activity relationships and 25 matching predictions with no extras. The two development briefs had eight expected and eight matching relationships. Recall and precision were both 100% on each split. The targeted evaluation measured about 4.6 ms for the development split and 8.5 ms for the held-out split on this machine, including fixture materialization, graph construction, validation and processing. The 160-node path test passed. These timings describe small local fixtures. [Method and limitations](DEPENDENCY_ENGINE.md)
+
+| Local production smoke | HTTP | Observed result |
+| --- | --- | --- |
+| Website analysis | 200, 3.51 s | Form fields directly blocked the interface. Fields and destination directly blocked submission and indirectly blocked the workflow test. Gallery layout and content stayed Ready. |
+| Website clarification | 200, 2.35 s | Answering with name, email and message made the interface Ready. Destination still blocked submission and testing. Gallery status stayed Ready. |
+| E-commerce analysis after the shipping recovery fix | 200, 3.61 s | Product browsing was Ready. Gateway selection blocked payment integration and testing. Shipping zones and delivery charges both blocked shipping rules and tests. |
+
+The first store run surfaced only delivery charges. A fixture reproduces the omitted shipping-zones decision and verifies recovery of both independent decisions from an explicit open clause. The follow-up local production run used the regular provider route. Live smoke checks are observations from fictional requests and are separate from the held-out scores. To repeat a live smoke check, run `npm run build` and `npm run start` with the existing server environment, submit a fictional dependency sample in the workspace, and open Dependencies before and after answering an open question.
