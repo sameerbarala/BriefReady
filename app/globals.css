@@ -328,3 +328,22 @@ summary { cursor: pointer; padding: 4px 0; font-weight: 650; color: var(--indigo
   .dependency-columns { grid-template-columns: 1fr; }
   .dependency-branch > span { display: none; }
 }
+
+.project-controls { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; margin: 0 0 1rem; }
+.project-controls small, .project-controls p { flex-basis: 100%; }
+.project-controls input { margin-inline-end: .35rem; }
+.revision-list { list-style: decimal; padding-inline-start: 1.5rem; }
+.revision-list li { margin-block: .7rem; }
+.revision-list pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.history-select { display: flex; flex-wrap: wrap; gap: .75rem; margin-block: 1rem; }
+.history-select label, .conflict-review label { display: grid; gap: .3rem; }
+.history-select select, .conflict-review select, .conflict-review textarea {
+  max-width: 100%; padding: .35rem; border: 1px solid currentColor; border-radius: .25rem;
+}
+.version-table { width: 100%; table-layout: fixed; border-collapse: collapse; margin-block: .75rem; }
+.version-table caption { text-align: start; margin-block-end: .4rem; }
+.version-table td, .version-table th { vertical-align: top; text-align: start; padding: .5rem; border: 1px solid currentColor; overflow-wrap: anywhere; }
+.change-kind, .history-quote { display: block; margin-block: .3rem; text-align: start; overflow-wrap: anywhere; white-space: normal; }
+.conflict-review { display: grid; gap: .6rem; margin-block: 1rem; }
+.conflict-review li { margin-block: .4rem; }
+@media print { .project-controls { display: none; } }

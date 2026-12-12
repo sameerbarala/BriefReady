@@ -53,7 +53,7 @@ The production build uses Webpack. Playwright starts the compiled app and exerci
 
 ## Responsible AI and privacy
 
-The configured provider may receive the request and clarification history during extraction and semantic verification. GroqCloud is the default and its data terms apply. Remove unnecessary confidential details before submitting. BriefReady does not log client text or save it to a database. The working draft stays in the current tab and is lost on reload or navigation. Export useful work before leaving.
+The configured provider may receive the request and clarification history during extraction and semantic verification. GroqCloud is the default and its data terms apply. Remove unnecessary confidential details before submitting. BriefReady does not log client text or save it to a database. Select **Save this project in this tab** to retain the working draft, source text, answers, version history and checklist after refresh. Data stays in browser session storage and usually clears when the tab closes. It is never synchronised. Clear saved projects before leaving a shared device.
 
 Use the brief as a working draft. Exact quotes can still have the wrong interpretation, relevant decisions can be missed and readiness is a weighted heuristic. Conflict and coverage checks recognise common English wording and date and currency formats. A session accepts up to eight client answers. The public AI endpoints share a per-IP Vercel rate limit, and the provider free-tier quota is shared across the deployment.
 
@@ -63,6 +63,6 @@ The solo participant led product and engineering work with substantial OpenAI Co
 
 1. **Semantic Evidence Auditor** is implemented in the Round 3 checkout. [Design, limitations and measured evaluation](SEMANTIC_AUDITOR.md)
 2. **Requirement Dependency Engine** shows suggested activities, direct and indirect blockers, and the questions that affect the most work. [Dependency engine](DEPENDENCY_ENGINE.md)
-3. **Versioned Brief History and Conflict Resolution** to compare revisions and accept or reject conflicting instructions while preserving evidence.
+3. **Versioned Brief History and Conflict Resolution** compares reviewed snapshots and records explicit choices against signed budget and milestone alternatives. [History and storage](VERSION_HISTORY.md)
 
 [Submission and acceptance criteria](ROUND2_SUBMISSION.md)

@@ -108,6 +108,7 @@ export function reconcileVerifiedDecisions(snapshot: AnalysisSnapshot): Analysis
     row.status === "confirmed" && !unverified(row) && !row.needsReview && !row.reviewReason && !disputed.has(row.id));
   const keyed = new Map(verified.map((row) => [row.id, decisionFacets(row)]));
   const answered = new Map(resolved.map((question) => [question.id, question]));
+  const aliases = new Map(snapshot.aliases?.map(({ formerId, decisionId }) => [formerId, decisionId]));
   const historical = new Map<string, Evidence[]>();
   const remaining = requirements.flatMap((row): Requirement[] => {
     if (row.status === "confirmed" || disputed.has(row.id) || row.reviewReason || row.semanticAudit?.verdict === "unsupported" ||
@@ -121,8 +122,10 @@ export function reconcileVerifiedDecisions(snapshot: AnalysisSnapshot): Analysis
       const candidates = matches.map(([candidate]) => candidate);
       const canonical = candidates.find((candidate) => activeEvidence(candidate).some(({ sourceId }) => sourceId === latestAnswer))
         ?? candidates.find((candidate) => activeEvidence(candidate).some(({ sourceId }) => sourceId !== "request"));
+      const authority = canonical ?? candidates[0];
+      for (const [former, current] of aliases) if (current === row.id) aliases.set(former, authority.id);
+      aliases.set(row.id, authority.id);
       if (topics.length === 1 && row.evidence.length) {
-        const [authority] = candidates;
         historical.set(authority.id, [...(historical.get(authority.id) ?? []), ...row.evidence]);
       }
       if (canonical && row.question) answered.set(questionId(row), {
@@ -156,5 +159,6 @@ export function reconcileVerifiedDecisions(snapshot: AnalysisSnapshot): Analysis
       ? { ...row, currentEvidenceCount: activeCount, evidence: combineEvidence([...row.evidence, ...older]) }
       : row;
   });
-  return { ...snapshot, requirements: reconciled, resolved: [...answered.values()], clarifications };
+  return { ...snapshot, ...(aliases.size > 0 && { aliases: [...aliases].slice(-400)
+    .map(([formerId, decisionId]) => ({ formerId, decisionId })) }), requirements: reconciled, resolved: [...answered.values()], clarifications };
 }

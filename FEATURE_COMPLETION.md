@@ -15,8 +15,8 @@
 ## Remaining scope
 
 - Semantic evidence checking is conservative. The validator establishes exact location; extraction relevance and contradiction discovery still rely partly on the model and human review.
-- Conflict review shows both source wordings and removes disputed commitments from the confirmed checklist. The app does not include an in-app adjudication history with version diffs.
-- The workspace holds drafts in page memory. Browser persistence is optional in the specification and was omitted.
+- Conflict review shows both source wordings and removes disputed commitments from the confirmed checklist. Supported budget and milestone conflicts can be adjudicated in the workspace and compared in History. Other conflicts retain the client clarification workflow.
+- Opt-in browser session storage preserves working state and history across refresh.
 
 ## Changes from Round 1
 
@@ -26,6 +26,6 @@ The original proposal was reviewed privately. The comparison covers the original
 
 1. The Round 3 checkout includes a separate semantic evidence audit with claim-level verdicts, source navigation and a labelled provider evaluation. [Audit evidence and limitations](SEMANTIC_AUDITOR.md)
 2. The Dependencies view shows inferred activities, verified decision prerequisites, transitive blockers and client-question impact. Clarifications regenerate the graph and the export summary. [Engine and evaluation](DEPENDENCY_ENGINE.md)
-3. Add explicit conflict adjudication and versioned brief snapshots with a side-by-side change view.
+3. The History view compares reviewed snapshots. The Conflicts view records explicit choices for supported commitments. [Version history](VERSION_HISTORY.md)
 
 [Production website](https://briefready-beta.vercel.app) · [Public source repository](https://github.com/sameerbarala/BriefReady) · [Deployment evidence](DEPLOYMENT.md)

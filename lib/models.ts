@@ -22,6 +22,15 @@ export const clarificationInputSchema = z.object({
   questionId: z.string().min(1).max(100),
   answer: meaningfulText(MAX_ANSWER),
 }).strict();
+export const conflictActionSchema = z.strictObject({
+  state: z.string().min(1).max(320_000),
+  projectId: z.uuid(),
+  revisionId: z.string().regex(/^[a-f0-9]{64}$/),
+  conflictId: z.string().min(1).max(150),
+  decisionId: z.string().min(1).max(100),
+  alternative: z.number().int().min(0).max(64),
+  action: z.enum(["accept", "reject"]),
+});
 export const sourceSchema = z.object({
   id: z.string(), text: meaningfulText(MAX_REQUEST),
   kind: z.enum(["request", "clarification"]), questionId: z.string().nullable(),
@@ -106,11 +115,26 @@ export const clarificationSchema = sourceSchema.extend({
 });
 export const conflictSchema = z.object({
   id: z.string(), requirementIds: z.array(z.string()), explanation: z.string(), evidence: z.array(evidenceSchema),
+  priorCommitment: requirementSchema.optional(),
+});
+export const resolutionSchema = z.strictObject({
+  conflictId: z.string(), decisionId: z.string(), action: z.enum(["accept", "reject"]),
+  selected: evidenceSchema, alternatives: z.array(evidenceSchema), reason: z.string(),
+});
+export const conflictChoiceSchema = z.strictObject({
+  conflictId: z.string(), decisionId: z.string(), alternative: z.number().int().nonnegative(),
+  action: z.enum(["accept", "reject"]),
 });
 export const analysisSchema = z.object({
   title: z.string(), summary: z.string(), sources: z.array(sourceSchema), requirements: z.array(requirementSchema), risks: z.array(riskSchema),
   questions: z.array(clientQuestionSchema), deliverables: z.array(deliverableSchema), readiness: readinessSchema,
   dependencies: dependencyGraphSchema.nullable().optional().catch(null),
+  projectId: z.uuid().optional(), revisionId: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  expiresAt: z.number().int().optional(),
+  aliases: z.array(z.strictObject({ formerId: z.string().max(100), decisionId: z.string().max(100) })).max(400).optional(),
+  resolutions: z.array(resolutionSchema).max(32).optional(),
+  conflictChoices: z.array(conflictChoiceSchema).optional(),
+  revisable: z.array(z.string()).optional(),
   brief: briefSchema, clarifications: z.array(clarificationSchema), conflicts: z.array(conflictSchema), state: z.string(),
 });
 export type Category = typeof categories[number];

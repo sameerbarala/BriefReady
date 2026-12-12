@@ -7,7 +7,7 @@ import { completeCoverage, evidenceConcern, explicitExclusion, isBudgetMaximum, 
 import { combineEvidence, dateMentions, datesDisagree, decisionTopic, normalise, plainDescription, timelineTopic } from "./decisions";
 import { verifyEvidence } from "./evidence";
 import {
-  categoryLabel, isSemanticallyRejected, type Category, type Clarification, type ClientQuestion, type Conflict,
+  categoryLabel, isSemanticallyRejected, type AnalysisResult, type Category, type Clarification, type ClientQuestion, type Conflict,
   type Extraction, type ProposedDecision, type Requirement, type Risk, type Source,
 } from "./models";
 
@@ -164,6 +164,9 @@ export interface AnalysisSnapshot {
   conflicts: Conflict[];
   clarifications: Clarification[];
   resolved: ClientQuestion[];
+  projectId?: string;
+  resolutions?: AnalysisResult["resolutions"];
+  aliases?: AnalysisResult["aliases"];
 }
 
 function markDisputed(requirements: Requirement[], conflicts: Conflict[]) {

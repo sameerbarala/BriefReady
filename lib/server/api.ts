@@ -1,15 +1,17 @@
+import { randomUUID } from "node:crypto";
+import { conflictChoices, resolveConflict, revisableDecisions } from "../conflict-resolution";
 import { reconcileVerifiedDecisions } from "../reconciliation";
 import { z } from "zod";
 import { applyClarification, deriveAnalysis, initialSnapshot, type AnalysisSnapshot } from "../analysis";
 import {
-  clarificationInputSchema, MAX_ANSWER, MAX_CLARIFICATIONS, MAX_REQUEST, projectRequestSchema, type Source,
+  clarificationInputSchema, conflictActionSchema, MAX_ANSWER, MAX_CLARIFICATIONS, MAX_REQUEST, projectRequestSchema, type Source,
 } from "../models";
 import { AppError } from "./errors";
 import { extractionMessages } from "./prompt";
 import { configuredProvider, extractWithRetry, type ModelProvider } from "./provider";
 import { stateSigningSecret } from "./provider-config";
 import { auditSnapshot } from "./semantic-audit";
-import { openState, sealState } from "./state";
+import { openState, revisionId, sealState, stateExpiry } from "./state";
 
 const maxBytes = 336_000;
 const uncacheable = { "Cache-Control": "no-store" };
@@ -94,9 +96,13 @@ export function createApi(dependencies: Dependencies = live) {
         dependencies.guard(request);
         const secret = dependencies.secret();
         const snapshot = reconcileVerifiedDecisions(await action(request, secret));
-        const state = sealState(snapshot, secret);
+        const expiresAt = stateExpiry();
+        const state = sealState(snapshot, secret, expiresAt);
         if (state.length > 320_000) throw new AppError("analysis_too_large", 422, "This analysis has too many details. Try a more focused request.");
-        return Response.json(deriveAnalysis(snapshot, state), { headers: uncacheable });
+        return Response.json({
+          ...deriveAnalysis(snapshot, state), revisionId: revisionId(snapshot), expiresAt,
+          conflictChoices: conflictChoices(snapshot), revisable: revisableDecisions(snapshot),
+        }, { headers: uncacheable });
       } catch (error) {
         const failure = error instanceof AppError ? error : new AppError("unexpected", 500, "BriefReady could not finish this analysis. Try again.", true);
         return Response.json({ error: { code: failure.code, message: failure.message, retryable: failure.retryable } },
@@ -116,13 +122,32 @@ export function createApi(dependencies: Dependencies = live) {
       if (!output.decisions.length && !snapshot.requirements.some(({ evidence }) => evidence.length)) {
         throw new AppError("no_decisions", 422, "The request did not provide enough context to identify project decisions. Add more detail.");
       }
-      return auditSnapshot(snapshot, provider, request.signal);
+      return auditSnapshot({ ...snapshot, projectId: randomUUID() }, provider, request.signal);
     }),
     clarify: route(async (request, secret) => {
-      const input = validated(clarificationInputSchema, await parseBody(request, maxBytes), `Enter a client answer between 1 and ${MAX_ANSWER.toLocaleString("en")} characters.`);
+      const body = await parseBody(request, maxBytes);
+      if (body && typeof body === "object" && "action" in body) {
+        const selection = validated(conflictActionSchema, body, "Choose an available source alternative.");
+        const prior = openState(selection.state, secret);
+        const next = prior.projectId === selection.projectId && revisionId(prior) === selection.revisionId
+          ? resolveConflict(prior, selection) : undefined;
+        if (!next) throw new AppError("conflict_unavailable", 409, "This choice is unavailable for this revision. Review the current conflict.");
+        return auditSnapshot(next, undefined, request.signal, prior);
+      }
+      const input = validated(clarificationInputSchema, body, `Enter a client answer between 1 and ${MAX_ANSWER.toLocaleString("en")} characters.`);
       const prior = reconcileVerifiedDecisions(openState(input.state, secret));
-      const question = deriveAnalysis(prior).questions.find(({ id, status }) => id === input.questionId && status === "open");
+      const revisionTarget = prior.requirements.find((row) => input.questionId === `revision-${row.id}` &&
+        revisableDecisions(prior).includes(row.id));
+      const question = revisionTarget ? {
+        id: input.questionId, status: "open" as const, text: "What change is the client proposing?",
+        requirementId: revisionTarget.id, priority: "high" as const,
+      } : deriveAnalysis(prior).questions.find(({ id, status }) => id === input.questionId && status === "open");
       if (!question) throw new AppError("question_unavailable", 409, "This question is no longer open. Choose an unresolved question.");
+      const adjudicated = prior.resolutions?.some(({ decisionId, alternatives }) =>
+        decisionId === question.requirementId && alternatives.some(({ sourceId }) =>
+          prior.clarifications.some((answer) => answer.id === sourceId && answer.questionId === question.id &&
+            answer.text.trim() === input.answer.trim())));
+      if (adjudicated) return prior;
       const lastAnswer = prior.clarifications.at(-1);
       if (lastAnswer?.questionId === question.id && lastAnswer.text.trim() === input.answer.trim()) return prior;
       if (prior.clarifications.length >= MAX_CLARIFICATIONS) throw new AppError("clarification_limit", 422, "This session has reached its clarification limit. Export the brief before starting a new analysis.");
@@ -131,8 +156,11 @@ export function createApi(dependencies: Dependencies = live) {
       const messages = extractionMessages([...prior.sources, source], { prior: prior.requirements, targetKey, question: question.text });
       const provider = dependencies.provider();
       const output = await extractWithRetry(provider, messages, request.signal, { ...dependencies.timeouts, operation: "clarify" });
-      const next = applyClarification(prior, output.isProjectRequest ? output : { ...output, decisions: [], conflicts: [] }, source, question);
-      if (!output.isProjectRequest && next.clarifications.at(-1)?.outcome !== "resolved") {
+      const baseline = revisionTarget ? { ...prior, requirements: prior.requirements.map((row) =>
+        row.id === revisionTarget.id ? { ...row, currentEvidenceCount: row.currentEvidenceCount ?? 1 } : row) } : prior;
+      const next = applyClarification(baseline, output.isProjectRequest ? output : { ...output, decisions: [], conflicts: [] }, source, question);
+      const outcome = next.clarifications.at(-1)?.outcome;
+      if (!output.isProjectRequest && outcome !== "resolved" && outcome !== "conflict") {
         throw new AppError("unrelated_answer", 422, "This answer could not be connected to the project. Check the answer and try again.");
       }
       return auditSnapshot(next, provider, request.signal, prior);

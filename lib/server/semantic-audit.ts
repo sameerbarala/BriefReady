@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { supportedText, type AnalysisSnapshot } from "../analysis";
+import { adjudicableCommitment } from "../commitments";
+import { sameSpan } from "../conflict-resolution";
 import { clauses, evidenceConcern } from "../coverage";
 import { verifyEvidence } from "../evidence";
 import { auditIssueSchema, auditVerdictSchema, type Requirement } from "../models";
@@ -56,6 +58,13 @@ function deterministic(row: Requirement, snapshot: AnalysisSnapshot): Audit | un
     verdict: "not_verified", issue: "conflict", availability: "deterministic", needsReview: true,
     explanation: conflict.explanation,
   };
+  const selection = snapshot.resolutions?.findLast(({ decisionId }) => decisionId === row.id);
+  if (selection && row.status === "confirmed" && row.intent === "required" && row.currentEvidenceCount === 1 &&
+      !row.reviewReason && !row.scopeQualifier && row.evidence[0] && sameSpan(selection.selected, row.evidence[0]) &&
+      adjudicableCommitment(row, row.evidence[0], snapshot.sources, true)) return {
+    verdict: "supported", issue: "none", availability: "deterministic", needsReview: false,
+    explanation: "The reviewer selected an exact, independently validated budget or milestone alternative.", evidenceIndices: [0],
+  };
   if (row.reviewReason === "A number in this decision is missing from its quotation.") {
     const span = row.evidence[0];
     const source = snapshot.sources.find(({ id }) => id === span.sourceId)!;
@@ -72,10 +81,11 @@ function deterministic(row: Requirement, snapshot: AnalysisSnapshot): Audit | un
   }
 }
 
-export async function auditSnapshot(snapshot: AnalysisSnapshot, provider: ModelProvider, requestSignal: AbortSignal,
+export async function auditSnapshot(snapshot: AnalysisSnapshot, provider: ModelProvider | undefined, requestSignal: AbortSignal,
   prior?: AnalysisSnapshot): Promise<AnalysisSnapshot> {
   // Injected extraction-only adapters keep the legacy fixture path.
-  if (!provider.audit) return snapshot;
+  const adjudication = (snapshot.resolutions?.length ?? 0) > (prior?.resolutions?.length ?? 0);
+  if (!provider?.audit && !adjudication) return snapshot;
   const audits = new Map<string, Audit>();
   const pending: ReturnType<typeof claim>[] = [];
   const answer = snapshot.clarifications.at(-1);
@@ -87,6 +97,7 @@ export async function auditSnapshot(snapshot: AnalysisSnapshot, provider: ModelP
   for (const row of snapshot.requirements) {
     if (row.status === "missing" || !row.evidence.length) continue;
     const check = deterministic(row, snapshot);
+    if (adjudication && row.id !== snapshot.resolutions?.at(-1)?.decisionId) continue;
     const previous = scopedAnswer && row.id !== target?.id && row.category !== "budget"
       ? prior?.requirements.find(({ id }) => id === row.id) : undefined;
     if (check) audits.set(row.id, check);
@@ -107,7 +118,7 @@ export async function auditSnapshot(snapshot: AnalysisSnapshot, provider: ModelP
     if (selected.length >= maxClaims) break;
     if (JSON.stringify({ ...context, decisions: [...selected, row] }).length <= maxPayload) selected.push(row);
   }
-  if (selected.length) {
+  if (selected.length && provider?.audit) {
     const fallback = unavailable("The audit did not return a valid verdict for this claim. Review its source.");
     for (const row of selected) audits.set(row.id, fallback);
     const signal = AbortSignal.any([requestSignal, AbortSignal.timeout(timeout)]);
@@ -147,6 +158,7 @@ export async function auditSnapshot(snapshot: AnalysisSnapshot, provider: ModelP
     }
   }
   return { ...snapshot, requirements: snapshot.requirements.map((row) => {
+    if (adjudication && !audits.has(row.id)) return row;
     const semanticAudit = audits.get(row.id);
     const previous = prior?.requirements.find(({ id }) => id === row.id);
     const rejection = previous?.semanticAudit;

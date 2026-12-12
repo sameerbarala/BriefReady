@@ -59,7 +59,7 @@ export default function LandingPage() {
         <div className="signal-grid">{steps.map(({ title, body, Icon }) => <article className="step" key={title}><Icon size={22} /><h3>{title}</h3><p>{body}</p></article>)}</div>
       </section>
       <section className="shell privacy-section" id="privacy">
-        <div><ShieldCheck size={24} /><h2>Handle client details with care.</h2><p>{provider ? `Extraction and semantic verification may send your request and client answers to ${provider}.` : "Live analysis requires a configured AI provider."} BriefReady doesn’t save drafts after you close or reload the page. Remove confidential details before submitting. Check the AI-generated claims against the original request. The draft is for review and does not create an agreement on its own.</p></div>
+        <div><ShieldCheck size={24} /><h2>Handle client details with care.</h2><p>{provider ? `Extraction and semantic verification may send your request and client answers to ${provider}.` : "Live analysis requires a configured AI provider."} BriefReady doesn’t save drafts by default. You can opt in to save project text, answers, history, drafts and checklist progress in this browser tab so they survive refresh. There is no cloud sync. Closing the tab usually clears it. Use Clear saved project before leaving a shared device. Remove confidential details before submitting. Check the AI-generated claims against the original request. The draft is for review and does not create an agreement on its own.</p></div>
         <Link className="button button-primary" href="/workspace">Open workspace <ArrowRight size={17} /></Link>
       </section>
     </main>

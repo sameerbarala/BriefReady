@@ -62,3 +62,7 @@ Master Prompt 7 started from clean `main` at `f2ed3d5`, which contains BR-014 th
 ## Clarification consistency follow-up
 
 BR-017 addressed duplicate active decisions after clarification. At baseline, a representative travel fixture kept the alternate Missing destination even after the selected question was marked Resolved. BR-018 narrowed the compound gallery question after verified evidence assigned destination photographs to the client. A live store check also exposed an undecided primary gateway mislabelled as Future. Exact source coverage preserves that open prerequisite under its existing ID. A narrowly recognized stand-alone gateway answer is still reviewable when extraction returns no patch. The follow-up preserves stable decision IDs, source evidence and the existing provider budget. See the [verification report](TESTING.md) for fixture, browser and local provider observations.
+
+## Master Prompt 8
+
+The history and conflict work starts from clean commit `5ce7916`, which includes BR-017 and BR-018. Version comparisons follow retired decision IDs to the authoritative row and preserve earlier sources. The full implementation scope, measured checks and limitations are in [Version history](VERSION_HISTORY.md).

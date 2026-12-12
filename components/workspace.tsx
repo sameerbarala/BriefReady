@@ -2,6 +2,9 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ArrowRight, Clipboard, Copy, Download, FileText, GitFork, ListChecks, LoaderCircle, MessageSquareText, Printer, RotateCcw, ScanText, ShieldCheck, TriangleAlert, X } from "lucide-react";
+import { Conflicts, type Choice } from "./conflicts";
+import { History } from "./history";
+import { MAX_REVISIONS, STORAGE_KEY, exportHistory, recordRevision, restoreProject, saveProject, type ProjectHistory } from "../lib/history";
 import { downloadBrief, submitAnalysis } from "../lib/client";
 import { MAX_REQUEST, type AnalysisResult, type Evidence } from "../lib/models";
 import { samples } from "../lib/samples";
@@ -17,10 +20,13 @@ const views = [
   { id: "audit", label: "Evidence audit", icon: ShieldCheck },
   { id: "dependencies", label: "Dependencies", icon: GitFork },
   { id: "brief", label: "Edit brief", icon: FileText },
+  { id: "conflicts", label: "Conflicts", icon: TriangleAlert },
+  { id: "history", label: "History", icon: GitFork },
 ] as const;
 
 type View = typeof views[number]["id"];
-type Operation = { type: "analyse"; request: string } | { type: "clarify"; questionId: string; answer: string };
+type Operation = { type: "analyse"; request: string } | { type: "clarify"; questionId: string; answer: string }
+  | { type: "resolve"; choice: Choice; projectId: string; revisionId: string };
 
 function questionMessage(questions: string[]) {
   return ["Hi,", "", "Could you clarify the following so we can agree on the project scope?", "",
@@ -37,6 +43,10 @@ function BriefDocument({ markdown }: { markdown: string }) {
 }
 
 export function Workspace({ provider }: { provider: string | null }) {
+  const [history, setHistory] = useState<ProjectHistory | null>(null);
+  const [remember, setRemember] = useState(false);
+  const [hydrated, setHydrated] = useState(false);
+  const [storageWarning, setStorageWarning] = useState("");
   const [request, setRequest] = useState("");
   const [result, setResult] = useState<AnalysisResult | null>(null);
   const [intakeOpen, setIntakeOpen] = useState(false);
@@ -60,6 +70,41 @@ export function Workspace({ provider }: { provider: string | null }) {
   const feedback = useRef<HTMLDivElement>(null);
   const showIntake = !result || intakeOpen;
   const brief = editing ?? result?.brief.markdown ?? "";
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      try {
+        const saved = restoreProject(window.sessionStorage);
+        if (saved) {
+          setResult(saved.result);
+          setRequest(saved.result.sources[0].text);
+          setHistory(saved.history);
+          setEditing(saved.draft);
+          setDraftAtEdit(saved.draftAtEdit);
+          setDone(saved.done);
+          setRemember(true);
+        }
+      } catch {
+        setStorageWarning("The saved project could not be opened. Use Clear saved project to remove it.");
+      } finally {
+        setHydrated(true);
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
+
+  useEffect(() => {
+    if (!remember || !history || !result) return;
+    const frame = window.requestAnimationFrame(() => {
+      try {
+        saveProject(window.sessionStorage, history, result, editing, draftAtEdit, done);
+        setStorageWarning("");
+      } catch {
+        setStorageWarning("The latest changes could not be saved in this tab. Keep this tab open and export your brief.");
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [remember, history, result, editing, draftAtEdit, done]);
 
   useEffect(() => () => controller.current?.abort(), []);
   useEffect(() => {
@@ -149,7 +194,14 @@ export function Workspace({ provider }: { provider: string | null }) {
       setFailure({ text: "Enter a client request before starting analysis." });
       return;
     }
-    if (operation.type === "analyse" && result && editing !== null && !window.confirm("Start a new brief and replace your manual edits?")) return;
+    const replacesWork = result && (remember || editing !== null || done.length || result.clarifications.length ||
+      (history?.revisions.length ?? 0) > 1 || (operation.type === "analyse" && operation.request !== result.sources[0]?.text));
+    if (operation.type === "analyse" && replacesWork && !window.confirm("Start a new project and replace this project's history and working brief?")) return;
+    if (operation.type === "resolve" && operation.revisionId !== result?.revisionId) return;
+    if (operation.type !== "analyse" && (history?.revisions.length ?? 0) >= MAX_REVISIONS) {
+      setFailure({ text: "This project reached its version limit. Export your work before starting a new project." });
+      return;
+    }
     const abort = new AbortController();
     controller.current = abort;
     setFailure(null);
@@ -158,9 +210,21 @@ export function Workspace({ provider }: { provider: string | null }) {
     try {
       const next = operation.type === "analyse"
         ? await submitAnalysis("analyse", { request: operation.request }, abort.signal)
-        : await submitAnalysis("clarify", { state: result?.state, questionId: operation.questionId, answer: operation.answer }, abort.signal);
+        : await submitAnalysis("clarify", operation.type === "resolve" ? {
+          state: result?.state, ...operation.choice, projectId: operation.projectId, revisionId: operation.revisionId,
+        } : { state: result?.state, questionId: operation.questionId, answer: operation.answer }, abort.signal);
       if (abort.signal.aborted) return;
+      const continuing = operation.type !== "analyse";
+      const completed = continuing ? done.filter((id) => {
+        const before = result?.deliverables.find((item) => item.id === id);
+        const after = next.deliverables.find((item) => item.id === id);
+        return before && after && before.description === after.description;
+      }) : [];
+      const origin = operation.type === "resolve" ? operation.choice.action === "accept" ? "Conflict accepted" : "Conflict rejected"
+        : continuing ? "Client clarification" : "Initial analysis";
+      setHistory(recordRevision(continuing ? history : null, next, origin, continuing ? editing : null, completed));
       setResult(next);
+      setDone(completed);
       if (operation.type === "analyse") {
         setIntakeOpen(false);
         setPreview(false);
@@ -178,12 +242,9 @@ export function Workspace({ provider }: { provider: string | null }) {
           resultsHeading.current?.focus({ preventScroll: true });
           resultsHeading.current?.scrollIntoView({ block: "start" });
         });
+      } else if (operation.type === "resolve") {
+        setNotice(next.resolutions?.at(-1)?.reason ?? "Conflict decision recorded.");
       } else {
-        setDone((current) => current.filter((id) => {
-          const before = result?.deliverables.find((item) => item.id === id);
-          const after = next.deliverables.find((item) => item.id === id);
-          return before && after && before.description === after.description;
-        }));
         setAnswers((current) => ({ ...current, [operation.questionId]: "" }));
         setAnswerKey(null);
         const outcome = next.clarifications.at(-1)?.outcome;
@@ -214,6 +275,38 @@ export function Workspace({ provider }: { provider: string | null }) {
     }
   }
 
+  function removeSavedProject() {
+    try {
+      window.sessionStorage.removeItem(STORAGE_KEY);
+      setRemember(false);
+      setStorageWarning("");
+      return true;
+    } catch {
+      setStorageWarning("Browser storage could not be cleared. Use your browser’s site data controls.");
+      return false;
+    }
+  }
+
+  function clearProject() {
+    if (!window.confirm("Clear this project's saved history, working brief and checklist?") || !removeSavedProject()) return;
+    setResult(null);
+    setHistory(null);
+    setRequest("");
+    setEditing(null);
+    setDraftAtEdit(null);
+    setDone([]);
+    setAnswers({});
+    setAnswerKey(null);
+    setPreview(false);
+    setSourceId("request");
+    setEvidence([]);
+    setJump(null);
+    setDecisionJump(null);
+    setFailure(null);
+    setNotice("");
+    setView("requirements");
+  }
+
   function adoptDraft() {
     if (editing === null || window.confirm("Replace your edits with the latest generated draft?")) {
       setEditing(null);
@@ -240,7 +333,7 @@ export function Workspace({ provider }: { provider: string | null }) {
           <button className="text-link" type="button" disabled={!!pending || !request} onClick={() => { setRequest(""); setFailure(null); requestField.current?.focus(); }}><X size={16} /> Clear</button>
         </div><span id="request-count">{request.length.toLocaleString("en")} / {MAX_REQUEST.toLocaleString("en")} characters</span></div>
         <div className="input-footer">
-          <button className="button button-primary" type="submit" disabled={!!pending}>{pending === "analyse" ? <LoaderCircle className="spin" size={17} /> : <ScanText size={17} />} {pending === "analyse" ? "Analysing…" : "Analyse Request"} <ArrowRight size={17} /></button>
+          <button className="button button-primary" type="submit" disabled={!!pending || !hydrated}>{pending === "analyse" ? <LoaderCircle className="spin" size={17} /> : <ScanText size={17} />} {pending === "analyse" ? "Analysing…" : "Analyse Request"} <ArrowRight size={17} /></button>
         </div>
       </form>
       <aside className="panel intake-aside" aria-labelledby="sample-title">
@@ -251,8 +344,21 @@ export function Workspace({ provider }: { provider: string | null }) {
         <p className="intake-privacy"><ShieldCheck size={17} /><span>{provider ? `Extraction and semantic verification may send requests and answers to ${provider}.` : "Live analysis requires a configured AI provider."} Remove confidential details you don’t need.</span></p>
       </aside>
     </div>
+    {(result || storageWarning) && <div className="project-controls">
+      {result && <label><input type="checkbox" checked={remember} onChange={(event) => {
+        if (event.target.checked) setRemember(true);
+        else removeSavedProject();
+      }} /> Save this project in this tab</label>}
+      {history && result && <button className="text-link" type="button"
+        onClick={() => exportHistory(history, result, editing, done)}>Export project history</button>}
+      <button className="text-link" type="button" onClick={clearProject} disabled={!!pending}>Clear saved project</button>
+      {result && <small>Opt in to recover the brief, sources, answers and checklist after refresh. Data stays in this browser tab and is usually removed when it closes. Clear it before leaving a shared device.</small>}
+      {storageWarning && <p role="alert">{storageWarning}</p>}
+      {result?.expiresAt && result.expiresAt <= Date.now() &&
+        <p role="alert">The signed clarification session expired. Your history and exports remain available. To continue, export your work, then analyse the original request as a new project.</p>}
+    </div>}
     {(pending || failure || notice) && <div className="workspace-feedback" ref={feedback} tabIndex={-1}>
-      {pending && <div className="feedback" role="status"><LoaderCircle size={18} className="spin" /><span><strong>{pending === "analyse" ? "Analysing the request" : "Applying the client answer"}</strong>
+      {pending && <div className="feedback" role="status"><LoaderCircle size={18} className="spin" /><span><strong>{pending === "analyse" ? "Analysing the request" : pending === "resolve" ? "Recording your decision" : "Applying the client answer"}</strong>
         <small>{pending === "analyse" ? "Analysis extracts requirements, checks source quotes, verifies their meaning and prepares a working brief." :
           "The answer and its supporting evidence are checked before the analysis updates."}</small></span>
         <button className="text-link" type="button" onClick={() => controller.current?.abort()}>Cancel</button></div>}
@@ -279,7 +385,7 @@ export function Workspace({ provider }: { provider: string | null }) {
             {view === "audit" && <SemanticAudit result={result} onEvidence={showEvidence} onDecision={reviewDecision} />}
             {view === "risks" && <Risks result={result} onDecision={reviewDecision} />}
             {view === "checklist" && <Checklist result={result} done={done} onEvidence={showEvidence}
-              onToggle={(id) => setDone((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id])}
+              onToggle={(id) => !pending && setDone((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id])}
               onCopy={() => void copy(result.deliverables.map(({ id, description }) => `- [${done.includes(id) ? "x" : " "}] ${description}`).join("\n"), "Checklist")} />}
             {view === "questions" && <Questions result={result} answerKey={answerKey} answers={answers} onSelect={setAnswerKey}
               onDecision={reviewDecision} onEvidence={showEvidence}
@@ -288,11 +394,19 @@ export function Workspace({ provider }: { provider: string | null }) {
               onCopy={(text) => void copy(text ?? questionMessage(result.questions.filter(({ status }) => status === "open").map((question) => question.text)), text ? "Question" : "Client message")} />}
             {view === "dependencies" && <Dependencies result={result} onDecision={reviewDecision}
               onQuestion={openDependencyQuestion} onEvidence={showEvidence} />}
+            {view === "history" && history && <History key={history.projectId} history={history} onEvidence={showEvidence} />}
+            {view === "conflicts" && <Conflicts key={history?.projectId} result={result} busy={!!pending}
+              onEvidence={showEvidence} onAnswer={(id, answer) => void run({ type: "clarify", questionId: `revision-${id}`, answer })}
+              onChoose={(choice) => {
+                if (result.projectId && result.revisionId) void run({
+                  type: "resolve", choice, projectId: result.projectId, revisionId: result.revisionId,
+                });
+              }} />}
             {view === "brief" && <>
               <SectionHead title="Editable project brief" description="Review the generated draft and make it your own."
                 actions={<button type="button" className="button button-outline button-small" onClick={() => void copy(brief, "Brief")}><Copy size={15} /> Copy brief</button>} />
               <div className="editor-status"><span>{editing === null ? "Generated draft" : "Your edited draft · Manual changes require review"}</span>
-                {editing !== null && <button type="button" className="text-link" onClick={adoptDraft}><RotateCcw size={14} /> Reset to generated draft</button>}</div>
+                {editing !== null && <button type="button" className="text-link" disabled={!!pending} onClick={adoptDraft}><RotateCcw size={14} /> Reset to generated draft</button>}</div>
               {editing !== null && draftAtEdit !== result.brief.markdown && <details className="generated-preview"><summary>Updated draft available · compare changes</summary><pre>{result.brief.markdown}</pre></details>}
               <div className="brief-mode" role="group" aria-label="Brief view">
                 <button type="button" className="filter-button" aria-pressed={!preview} onClick={() => setPreview(false)}>Edit Markdown</button>
@@ -300,7 +414,7 @@ export function Workspace({ provider }: { provider: string | null }) {
               </div>
               {preview ? <BriefDocument markdown={brief} /> : <>
                 <label className="sr-only" htmlFor="brief-editor">Brief Markdown</label>
-                <textarea id="brief-editor" className="brief-editor" value={brief} onChange={(event) => { if (editing === null) setDraftAtEdit(result.brief.markdown); setEditing(event.target.value); }} rows={20} spellCheck={false} />
+                <textarea id="brief-editor" className="brief-editor" disabled={!!pending} maxLength={250_000} value={brief} onChange={(event) => { if (editing === null) setDraftAtEdit(result.brief.markdown); setEditing(event.target.value); }} rows={20} spellCheck={false} />
               </>}
               <div className="export-actions">
                 <button type="button" className="button button-outline button-small" onClick={() => downloadBrief(brief)}><Download size={16} /> Download Markdown</button>

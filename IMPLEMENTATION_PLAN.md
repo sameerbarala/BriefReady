@@ -41,4 +41,8 @@ See the later audit below for local live-provider evidence and [Round 2 progress
 
 ## Round 3 dependency engine
 
-The second Round 3 commitment adds validated prerequisite graphs, direct and indirect blockers, question impact and a responsive workspace tab. It uses audited, reviewed scope and regenerates results after clarification. The profile evaluation and fixture, browser and local production checks are documented with the feature. The versioned history phase can use the stable decision IDs and reviewed-state boundary. [Dependency engine](DEPENDENCY_ENGINE.md)
+The second Round 3 commitment adds validated prerequisite graphs, direct and indirect blockers, question impact and a responsive workspace tab. It uses audited, reviewed scope and regenerates results after clarification. The profile evaluation and fixture, browser and local production checks are documented with the feature. Versioned history uses the stable decision IDs and reviewed-state boundary. [Dependency engine](DEPENDENCY_ENGINE.md)
+
+## Round 3 version history
+
+The workspace records reviewed versions, compares their commitments and evidence, and captures signed decisions to adopt a supported alternative or keep a valid prior commitment. Opt-in tab storage recovers project work after refresh. [Version history](VERSION_HISTORY.md)
