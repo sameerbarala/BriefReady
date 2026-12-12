@@ -34,7 +34,7 @@ const unavailable = (explanation: string): Audit => ({
 
 function claim(row: Requirement) {
   return {
-    id: row.id, description: row.description, intent: row.intent, category: row.category,
+    id: row.id, description: row.description, intent: row.intent, category: row.category, qualifier: row.scopeQualifier,
     rendered: supportedText(row), evidence: row.evidence.map(({ sourceId, start, end, quote }, index) =>
       ({ index, sourceId, start, end, quote })),
   };

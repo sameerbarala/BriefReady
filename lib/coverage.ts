@@ -1,4 +1,4 @@
-import { decisionTopic, timelineTopic } from "./decisions";
+import { dateMentions, decisionTopic, normalise, timelineTopic } from "./decisions";
 import { verifyEvidence } from "./evidence";
 import type { Category, Evidence, Requirement, Source } from "./models";
 
@@ -246,7 +246,44 @@ function contextualGaps(text: string): Gap[] {
   return gaps;
 }
 
-export function completeCoverage(rows: Requirement[], source: Source, protectedIds: ReadonlySet<string>): Requirement[] {
+// Recognize an explicit project cap independently from agreed prices, ranges and allocations.
+export function isBudgetMaximum(text: string) {
+  return /^(?:(?:the |our )?(?:(?:total|overall|project) )*budget (?:must(?: not exceed| be (?:no more than|at most|under))|(?:is )?(?:capped at|no more than|at most|up to)|cannot exceed)|(?:the )?maximum (?:(?:total|project) )*budget is)\s+(?:[₹$€£]|INR\b|USD\b|EUR\b|GBP\b)\s*\d+(?:(?:,\d{2,3})+(?!\d))?(?:\.\d{1,2})?\s*$/i.test(text.trim());
+}
+
+const historical = /\b(?:supersed\w*|instead of|rather than|replac(?:es|ed)|previous(?:ly)?|originally|initially|no longer|used to|changed from|revised from)\b/i;
+const speculative = /\b(?:maybe|might|possibly|unless|subject to|if we|if they|if the client|hypothetically|would|whether)\b/i;
+const requiredAction = /^(?:(?:please )?(?:build|create|include|add|implement|support|send|notify|provide|deliver|write|publish|export|record|enable|design|allow)\b|[^.!?]{1,55}\bmust (?!not\b)[a-z]+\b)/i;
+const positiveAssertion = /^(?:(?:please )?(?:build|create|include|add|implement|support|send|notify|provide|deliver|write|publish|export|record|enable|design|allow)|[\w -]{1,55} (?:must|required to))\b/i;
+const scopeExclusion = /^(?:please )?(?:do not (?:include|add|support|allow|collect|build|use)|exclude)\s+\S/i;
+const preference = /^(?:we|i|the client) prefer\b/i;
+export const coverageReviewReason = "A source clause needs coverage review. Verify its intended meaning and scope.";
+
+function explicitClause(text: string): Pick<Requirement, "category" | "intent" | "scopeQualifier"> | undefined {
+  if (/\d/.test(text) && isBudgetMaximum(text)) return { category: "budget", intent: "required", scopeQualifier: "maximum_budget" };
+  if (historical.test(text) || speculative.test(text)) return;
+  if (scopeExclusion.test(text) && !openScope.test(text)) return { category: "features", intent: "excluded" };
+  if (/\b(?:is|are) optional$/i.test(text) && !exclusion.test(text)) return { category: "features", intent: "optional" };
+  if (/\bcould be (?:added|included) (?:later|next (?:year|quarter|phase)|in (?:a later|the next) (?:phase|release))$/i.test(text) &&
+    !openScope.test(text.replace(/\bcould\b/i, "")) && !exclusion.test(text)) return { category: "features", intent: "future" };
+  const milestone = timelineTopic(text);
+  const dates = milestone ? dateMentions(text) : [];
+  if (dates.length === 1 && dates[0].year && /\b(?:by|on|is|due|dated)\b/i.test(text.slice(0, dates[0].index)) &&
+    !openScope.test(text) && !exclusion.test(text) && !/\b(?:after|around|about|estimated|tentative|or)\b/i.test(text)) {
+    return { category: "timeline", intent: "required" };
+  }
+  if (milestone && (dates.length || /\b(?:by|on|before|after|deadline)\b/i.test(text))) return;
+  if (preference.test(text)) return { category: "design", intent: "undecided", scopeQualifier: "preference" };
+  if (requiredAction.test(text) && /\bonly (?:when|if)\b[^.!?]{0,100}\b(?:above|below|exceeds?|reaches?|at least|at most)\s+\d+\b/i.test(text) &&
+    !exclusion.test(text)) return { category: "features", intent: "required", scopeQualifier: "conditional" };
+  if (requiredAction.test(text) && !openScope.test(text) && !exclusion.test(text) &&
+      !/\b(?:if|when|after|before|once|only|asap|as soon as possible|modern|premium|sleek|easy to use|user[- ]friendly|date|deadline|budget)\b/i.test(text)) {
+    return { category: /^(?:please )?(?:build|create|design|write|develop)\b/i.test(text) ? "deliverables" : "features", intent: "required" };
+  }
+}
+
+export function completeCoverage(rows: Requirement[], source: Source, protectedIds: ReadonlySet<string>,
+  missingEvidence = new Map<string, Evidence[]>()): Requirement[] {
   const added: Requirement[] = [];
   const superseded = new Set<string>();
   const maxCoverageRows = 24;
@@ -321,25 +358,58 @@ export function completeCoverage(rows: Requirement[], source: Source, protectedI
     })) superseded.add(row.key);
   }
   const text = sourceClauses.map((clause) => clause.text).join(". ");
-  // An uncovered clause is a review signal. Its wording alone does not establish
-  // whether a proposal is in scope or which existing decision it changes.
+  const recovered = new Map<string, Requirement>();
+  const unresolvedSourceContext = sourceClauses.some(({ text }) => historical.test(text));
+  // Recover whole clauses so a substring cannot lose a threshold, actor or qualifier.
+  // A partial match is merged only when a single grounded decision covers the clause.
+
   for (const clause of sourceClauses) {
     const quote = clause.text.trim();
-    if (added.length >= maxCoverageRows || quote.length < 12 || quote.length > 500 ||
-        !/\b(?:need|must|should|will|include|exclude|requires?|provide|deliver|launch|build|create|design|write|budget|deadline)\b/i.test(quote)) continue;
-    const overlaps = [...rows, ...added].some((row) => row.evidence.some(({ sourceId, start, end }) =>
-      sourceId === source.id && start < clause.end && end > clause.start));
-    if (overlaps) continue;
-    const exact = exactSpan(source, quote, clause.start + clause.text.indexOf(quote));
+    if (quote.length < 8 || quote.length > 500) continue;
+    const start = clause.start + clause.text.indexOf(quote);
+    const exact = exactSpan(source, quote, start);
     if (!exact) continue;
+    const overlapping = [...rows, ...added].filter((row) => row.evidence.some((span) =>
+      span.sourceId === source.id && start < span.end && span.start < exact.end));
+    const tail = source.text.slice(exact.end).trimStart();
+    const evidenceEnd = exact.end + Number(/^[.!]/.test(source.text.slice(exact.end)));
+    const intent = !tail.startsWith("?") && !unresolvedSourceContext ? explicitClause(quote) : undefined;
+    const recoverIdentity = !overlapping.length && intent && rows.find((row) => row.status === "missing" &&
+      !recovered.has(row.id) && !protectedIds.has(row.id) && row.intent === intent.intent && ["optional", "future", "excluded"].includes(row.intent) &&
+      missingEvidence.get(row.id)?.some((span) => start <= span.start && span.end <= evidenceEnd));
+    const existing = overlapping.length === 1 ? overlapping[0] : (recoverIdentity || undefined);
+    const matched = existing && !protectedIds.has(existing.id) && !existing.currentEvidenceCount &&
+      existing.evidence.length === 1 && existing.evidence[0].start >= start && existing.evidence[0].end <= evidenceEnd &&
+      !/quotation cuts|could not be located|number in this decision/i.test(existing.reviewReason ?? "") &&
+      (intent?.scopeQualifier || (intent && (intent.category === "timeline" || ["optional", "future", "excluded"].includes(intent.intent))) ||
+        (existing.status === "unclear" && normalise(existing.description) === normalise(quote)));
+    const canRecover = intent && quote.length <= 240 && (!overlapping.length || matched);
+    if (canRecover && (existing || added.length < maxCoverageRows)) {
+      const key = existing?.key ?? uniqueKey("coverage-explicit-clause");
+      const preferenceOnly = intent.scopeQualifier === "preference";
+      const row: Requirement = {
+        key, id: `decision-${key}`, ...intent,
+        category: intent.category === "timeline" || intent.scopeQualifier === "maximum_budget" ? intent.category : existing?.category ?? intent.category,
+        description: quote, status: preferenceOnly ? "unclear" : "confirmed",
+        question: preferenceOnly ? "How should the brief apply this preference?" : "",
+        explanation: "", needsReview: preferenceOnly, reviewReason: null, evidence: [exact],
+      };
+      if (existing) recovered.set(existing.id, row);
+      else added.push(row);
+      continue;
+    }
+    if (added.length >= maxCoverageRows || overlapping.length ||
+      !(/\b(?:need|must|should|will|include|exclude|requires?|provide|deliver|launch|build|create|design|write|budget|deadline|optional|prefer|could|might|when|if|later)\b/i.test(quote) ||
+        positiveAssertion.test(quote))) continue;
     const category = budget.covered.test(quote) ? "budget" : deadline.covered.test(quote) ? "timeline" : "scope";
     const key = uniqueKey("coverage-unreviewed-clause");
-    const subject = quote.replace(/[.!?]+$/, "").slice(0, 125);
+    const subject = quote.slice(0, 125);
     added.push({ key, id: `decision-${key}`, category, description: subject, status: "unclear",
       intent: "undecided", question: `What should the brief record for “${subject}”?`, explanation: "", needsReview: true,
-      reviewReason: "This project clause did not have an extracted decision. Review its intended meaning.", evidence: [exact] });
+      reviewReason: coverageReviewReason, evidence: [exact] });
   }
-  const covered = combineVisualDirection([...rows.filter(({ key }) => !superseded.has(key)), ...added], sourceClauses, protectedIds);
+  const covered = combineVisualDirection([...rows.filter(({ key }) => !superseded.has(key)), ...added]
+    .map((row) => recovered.get(row.id) ?? row), sourceClauses, protectedIds);
   const singleTopic = new Set([budget, deadline, revisions]);
   const gaps = [...contextualGaps(text), ...uncoveredFeatureGaps(covered, sourceClauses)].flatMap((gap): Requirement[] => {
     if (!("supplied" in gap) && (gap.covered.test(text) || covered.some((row) => row.category === gap.category &&

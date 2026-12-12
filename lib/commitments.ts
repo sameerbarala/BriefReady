@@ -1,5 +1,5 @@
 import { answerCommitment, inferBudgetCurrency, sameCommitment } from "./commitment-answer";
-import { clauses, evidenceConcern, exactSpan, isInstructionEvidence } from "./coverage";
+import { clauses, evidenceConcern, exactSpan, isBudgetMaximum, isInstructionEvidence } from "./coverage";
 import { combineEvidence, dateMentions, datesDisagree, decisionTopic, timelineTopic } from "./decisions";
 import type { Conflict, Evidence, Requirement, Source } from "./models";
 
@@ -60,7 +60,7 @@ function statements(source: Source): Statement[] {
   return statementParts(source.text).flatMap((part) => {
     const text = part.text.trim();
     const absolute = part.start + part.text.indexOf(text);
-    if (!text || text.length > 500) return [];
+    if (!text || text.length > 500 || isBudgetMaximum(text)) return [];
     const evidence = exactSpan(source, text, absolute);
     if (!evidence || isInstructionEvidence(evidence, source)) return [];
     let topic: Topic | undefined;
@@ -119,6 +119,32 @@ function groups(source: Source) {
       revised: lastRevision >= 0,
     };
   });
+}
+
+export function budgetCeilingConflicts(rows: Requirement[], existing: Conflict[], batch: string, answerId?: string): Conflict[] {
+  const values = rows.flatMap((row) => {
+    if (row.status !== "confirmed" || row.intent !== "required" || row.category !== "budget") return [];
+    const span = row.evidence[0];
+    if (!span) return [];
+    const ceiling = isBudgetMaximum(span.quote);
+    if (!ceiling && !/^(?:the |our )?(?:(?:approved|agreed|final|total|overall|project) )*budget is\s+(?:[₹$€£]|INR\b|USD\b|EUR\b|GBP\b)\s*\d+(?:[,.]\d+)*[.!]?$/i.test(span.quote.trim())) return [];
+    const mention = amounts(span.quote)[0];
+    if (!mention || !("amount" in mention.value)) return [];
+    const [unit, value] = mention.value.amount.split(":");
+    return [{ row, span, ceiling, unit, cents: BigInt(value.replace(".", "")) }];
+  });
+  const result: Conflict[] = [];
+  for (const cap of values.filter(({ ceiling }) => ceiling)) {
+    for (const price of values.filter(({ ceiling }) => !ceiling)) {
+      const ids = [cap.row.id, price.row.id];
+      if (cap.unit !== price.unit || cap.cents >= price.cents ||
+        (answerId && cap.span.sourceId !== answerId && price.span.sourceId !== answerId) ||
+        [...existing, ...result].some(({ requirementIds }) => ids.every((id) => requirementIds.includes(id)))) continue;
+      result.push({ id: `conflict-${batch}-budget-ceiling-${result.length}`, requirementIds: ids,
+        explanation: "The stated project budget exceeds the explicit maximum.", evidence: [cap.span, price.span] });
+    }
+  }
+  return result;
 }
 
 const overlaps = (a: Evidence, b: Evidence) => a.sourceId === b.sourceId && a.start < b.end && b.start < a.end;

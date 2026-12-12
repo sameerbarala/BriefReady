@@ -242,7 +242,7 @@ describe("expected quality", () => {
     expect(design[0]).toMatchObject({ status: "unclear", intent: "required" });
     expect(design[0].evidence.map(({ quote }) => quote)).toEqual(["modern", "look premium"]);
     expect(result.requirements.find(({ key }) => key === "usability")).toMatchObject({ category: "acceptance", status: "unclear", intent: "required" });
-    expect(result.requirements.find(({ key }) => key === "mailing")).toMatchObject({ status: "unclear", intent: "optional" });
+    expect(result.requirements.find(({ key }) => key === "mailing")).toMatchObject({ status: "confirmed", intent: "optional" });
     expectExactEvidence(result);
   });
 

@@ -102,7 +102,7 @@ export const cases: SemanticCase[] = [
   {
     id: "optional", request: "Build a reporting dashboard. PDF export is optional. Include editable date filters.",
     proposed: extraction([decision("dashboard", "deliverables", "Dashboard", "reporting dashboard"), open("pdf", "features", "PDF export", "PDF export is optional", "Should PDF export be included in this phase?", "optional"), decision("filter", "features", "Date filters", "editable date filters")]),
-    expected: [confirmed("date filters", /date filters/i), unclear("optional PDF export", /pdf export/i, "optional")], forbiddenDeliverables: /pdf/i,
+    expected: [confirmed("date filters", /date filters/i), confirmed("optional PDF export", /pdf export/i, "optional")], forbiddenDeliverables: /pdf/i,
   },
   {
     id: "future", request: "Build an events portal. In phase two we may add calendar integration. Include searchable listings now.",
@@ -181,7 +181,7 @@ export function semanticFailures(test: SemanticCase, result: AnalysisResult) {
   if (test.reply && result.clarifications.at(-1)?.outcome !== test.reply.outcome) failures.push("clarification outcome");
   for (const row of result.requirements) {
     if ((row.status === "missing") !== !row.evidence.length) failures.push(`evidence presence: ${row.key}`);
-    if (row.status === "confirmed" && row.intent !== "required" && row.intent !== "excluded") failures.push(`confirmed intent: ${row.key}`);
+    if (row.status === "confirmed" && row.intent === "undecided") failures.push(`confirmed intent: ${row.key}`);
     for (const span of row.evidence) {
       if (result.sources.find(({ id }) => id === span.sourceId)?.text.slice(span.start, span.end) !== span.quote) failures.push(`evidence offset: ${row.key}`);
     }

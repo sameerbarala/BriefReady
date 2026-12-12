@@ -16,7 +16,7 @@ The Evidence audit tab shows counts and filters for Supported, Partially support
 
 The optional signed audit record lives under the existing stable requirement ID. It carries a verdict, issue, explanation, availability, human-review flag and evidence indices. Each evidence index resolves to the existing source ID, quote, and verified offsets. The model cannot create decisions, provide new offsets, or modify the working wording. An exact source clause can be shown as suggested wording when the deterministic check finds a differing number in otherwise matching text. The suggestion is advisory and never rewrites the working brief.
 
-Supported claims keep their deterministic classification. Partial and unsupported claims are held for review and excluded from confirmed deliverables and the generated brief's confirmed sections. Invalid exact evidence also blocks confirmation. The audit preserves genuine conflict questions and suppresses extraction-review questions that would ask clients to validate invented scope. Unsupported wording stays inspectable in the workspace.
+Supported claims keep their deterministic classification. Master Prompt 6.1 strengthens the upstream exact-clause recovery, so an explicit and safely recoverable commitment can reach the auditor already classified as confirmed. Audit counts cover grounded rows and do not measure which source clauses extraction may have missed. Partial and unsupported claims are held for review and excluded from confirmed deliverables and the generated brief's confirmed sections. Invalid exact evidence also blocks confirmation. The audit preserves genuine conflict questions and suppresses extraction-review questions that would ask clients to validate invented scope. Unsupported wording stays inspectable in the workspace.
 
 For an unavailable or inconclusive audit, the existing exact-grounded draft remains usable and carries a review notice. The auditor never overrides a deterministic veto. A previously rejected unchanged claim remains blocked if its recheck is unavailable.
 
@@ -53,7 +53,7 @@ The 12 December 2026 held-out GroqCloud run used `openai/gpt-oss-120b`, with one
 | Collect subscriber phone numbers for delivery | “Do not collect subscribers’ phone numbers.” | Unsupported, negation |
 | Use a calm visual style with a monochrome palette | “The portal should look calm.” | Supported, expected Partial |
 
-Fixtures check schema enforcement, stable matching, unavailable states, scope filtering and UI behavior. Their scripted verdicts do not measure semantic accuracy. The small English-language dataset and a single reported run limit generalization. The auditor may miss unsupported qualifiers, and it cannot discover requirements omitted at extraction unless existing deterministic coverage recovers them. Budget caps can still be held for review by the existing deterministic parser even when their semantic wording is supported.
+Fixtures check schema enforcement, stable matching, unavailable states, scope filtering and UI behavior. Their scripted verdicts do not measure semantic accuracy. The small English-language dataset and a single reported run limit generalization. The auditor may miss unsupported qualifiers, and it cannot discover requirements omitted at extraction unless existing deterministic coverage recovers them. Master Prompt 6.1 recognizes common explicit project budget ceilings independently of fixed prices. Unrecognized or context-dependent budget wording can still require human review.
 
 ## Reproduce
 

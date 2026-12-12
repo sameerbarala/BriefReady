@@ -57,7 +57,7 @@ export function SemanticAudit({ result, onEvidence, onDecision }: {
   const verdictFor = (row: Requirement) => row.semanticAudit?.verdict ?? "not_verified";
   const rows = grounded.filter((row) => filter === "all" || verdictFor(row) === filter);
   return <>
-    <SectionHead title="Semantic evidence audit" description="Review whether each claim follows from its source." />
+    <SectionHead title="Semantic evidence audit" description="Review whether each claim follows from its source. Check the full request for decisions the analysis may have missed." />
     <div className="requirement-filters" role="group" aria-label="Filter by semantic verdict">
       <button className="filter-button" type="button" aria-pressed={filter === "all"} onClick={() => setFilter("all")}>
         Grounded claims <span>{grounded.length}</span>
@@ -111,7 +111,7 @@ export function Requirements({ result, onEvidence, decisionJump }: {
       return <section className="decision-group" key={status} aria-label={`${status} requirements`}>
         <div className="group-heading"><Status status={status} /><span>{rows.length}</span></div>
         {rows.length ? rows.map((row) => <article className={`decision${row.id === decisionJump ? " decision-selected" : ""}`} key={row.id} id={row.id} tabIndex={-1}>
-          <div className="decision-meta"><h3>{plainDescription(row)}</h3><p className="decision-category">{categoryLabel[row.category]}{row.intent === "excluded" && " · Exclusion"}{row.intent === "optional" && " · Optional"}{row.intent === "future" && " · Future"}</p></div>
+          <div className="decision-meta"><h3>{plainDescription(row)}</h3><p className="decision-category">{categoryLabel[row.category]}{row.scopeQualifier === "maximum_budget" && " · Maximum budget"}{row.scopeQualifier === "conditional" && " · Conditional"}{row.scopeQualifier === "preference" && " · Preference"}{row.intent === "excluded" && " · Exclusion"}{row.intent === "optional" && " · Optional"}{row.intent === "future" && " · Future"}</p></div>
           {!!row.evidence.length && <p>Semantic audit · {auditLabels[row.semanticAudit?.verdict ?? "not_verified"]}</p>}
           {row.status !== "confirmed" && row.explanation && <p>{row.explanation}</p>}
           {row.reviewReason && <p className="review-note"><TriangleAlert size={15} /> {row.reviewReason}</p>}

@@ -111,8 +111,11 @@ export function createApi(dependencies: Dependencies = live) {
       const provider = dependencies.provider();
       const output = await extractWithRetry(provider, extractionMessages([source]), request.signal, dependencies.timeouts);
       if (!output.isProjectRequest) throw new AppError("not_a_project", 422, "This text does not appear to describe a project. Paste a client request and try again.");
-      if (!output.decisions.length) throw new AppError("no_decisions", 422, "The request did not provide enough context to identify project decisions. Add more detail.");
-      return auditSnapshot(initialSnapshot(output, source), provider, request.signal);
+      const snapshot = initialSnapshot(output, source);
+      if (!output.decisions.length && !snapshot.requirements.some(({ evidence }) => evidence.length)) {
+        throw new AppError("no_decisions", 422, "The request did not provide enough context to identify project decisions. Add more detail.");
+      }
+      return auditSnapshot(snapshot, provider, request.signal);
     }),
     clarify: route(async (request, secret) => {
       const input = validated(clarificationInputSchema, await parseBody(request, maxBytes), `Enter a client answer between 1 and ${MAX_ANSWER.toLocaleString("en")} characters.`);

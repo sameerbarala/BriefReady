@@ -18,6 +18,12 @@ Stable decision keys link questions, risks and checklist items. Deduplication re
 
 Readiness is a heuristic: round `100 × confirmed decision weight / total decision weight`, using weights 3, 2 and 1 for high-, medium- and low-impact categories. Unclear and missing decisions contribute to the denominator without contributing to the numerator. The UI shows counts, the formula, top open decisions and suggested actions.
 
+## Explicit clause recovery
+
+The initial coverage pass recognizes whole, exact source clauses for straightforward duties and exclusions, explicit optional and future items, simple numerical triggers, specific calendar deadlines and project budget ceilings. A bounded recovery pass can add a decision omitted by extraction or replace a grounded candidate with the exact clause where its intent or trigger is explicit. For an optional, deferred, or excluded clause already labelled missing by the model, a matching exact excerpt can preserve the decision ID. Only independently recovered source wording becomes active evidence.
+
+Classification, intent and semantic verdict remain independent. Required conditional work can enter the checklist with the full condition. Explicit optional and future scope can have a confirmed classification and remain outside current commitments in the brief and checklist. Budget ceilings have their own qualifier and stay outside fixed-price comparison. An explicit same-currency project price above a ceiling surfaces a conflict. Genuine ambiguity and source contradictions remain open even when the model supports the wording. The existing provider call budget and readiness weighting continue to apply.
+
 ## Clarification and editing
 
 A signed state token includes the snapshot, original source, answer history and expiry. It is authenticated using HMAC-SHA-256 and has a 12-hour sliding lifetime. Production, including a local production start, requires a dedicated server secret generated from 32 random bytes in hexadecimal form. Outside production, the selected provider's key remains a development fallback. The production POST handlers check signing configuration before making an upstream request. It is returned to the current tab for the next clarification call. It is encoded and signed for integrity, so transport relies on HTTPS for confidentiality. The backend does not store sessions.

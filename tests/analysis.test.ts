@@ -106,7 +106,8 @@ describe("classification and brief", () => {
       decision("notifications", "features", "Notifications", "We might add notifications in the future", { intent: "future" }),
     ]));
     expect(result.deliverables.map(({ description }) => description)).toEqual(["Build a dashboard"]);
-    expect(result.readiness.unclear).toBe(2);
+    expect(result.requirements.find(({ key }) => key === "export")).toMatchObject({ status: "confirmed", intent: "optional" });
+    expect(result.requirements.find(({ key }) => key === "notifications")).toMatchObject({ status: "unclear", intent: "future" });
   });
 
   it("strips invented quotes and all evidence attached to missing decisions", () => {
@@ -116,7 +117,7 @@ describe("classification and brief", () => {
     ]));
     expect(result.requirements.find(({ key }) => key === "maps")).toBeUndefined();
     expect(result.requirements.filter(({ status }) => status === "missing").every(({ evidence }) => evidence.length === 0)).toBe(true);
-    expect(result.deliverables).toEqual([]);
+    expect(result.deliverables.map(({ description }) => description)).toEqual(["Build a dashboard"]);
   });
 
   it("deduplicates decisions, checklist entries and repeated questions", () => {
@@ -149,8 +150,8 @@ describe("classification and brief", () => {
       decision("wifi-sync", "features", "Wi-Fi sync", quote),
     ]));
     expect(result.requirements.filter(({ status }) => status === "confirmed").map(({ key }) => key))
-      .toEqual(["offline-recording", "wifi-sync"]);
-    expect(result.deliverables.map(({ description }) => description)).toEqual([quote]);
+      .toEqual(["offline-recording", "wifi-sync", "coverage-explicit-clause"]);
+    expect(result.deliverables.map(({ description }) => description)).toEqual([quote, "Build an Android app"]);
   });
 
   it("keeps contradictory deadlines visible and unresolved", () => {

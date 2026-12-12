@@ -1,5 +1,5 @@
-import { reconcileCommitments, resolveSourceConflicts } from "./commitments";
-import { completeCoverage, evidenceConcern, explicitExclusion, isInstructionEvidence, qualityExpectation, reconcileAuditedFeatureGaps, separateDesignModifier } from "./coverage";
+import { budgetCeilingConflicts, reconcileCommitments, resolveSourceConflicts } from "./commitments";
+import { completeCoverage, evidenceConcern, explicitExclusion, isBudgetMaximum, isInstructionEvidence, qualityExpectation, reconcileAuditedFeatureGaps, separateDesignModifier } from "./coverage";
 import { combineEvidence, dateMentions, datesDisagree, decisionTopic, normalise, plainDescription, timelineTopic } from "./decisions";
 import { verifyEvidence } from "./evidence";
 import {
@@ -130,7 +130,7 @@ function groundConflicts(extraction: Extraction, sources: Source[], batch: strin
 function opposedScope(left: Requirement, right: Requirement) {
   if (!deliverableCategories.includes(left.category) && !deliverableCategories.includes(right.category)) return false;
   if (left.status !== "confirmed" || right.status !== "confirmed" || left.intent === right.intent ||
-      ![left.intent, right.intent].includes("excluded")) return false;
+      ![left.intent, right.intent].includes("excluded") || ![left.intent, right.intent].includes("required")) return false;
   const subject = ({ quote }: Requirement["evidence"][number]) => normalise(quote)
     .replace(/^(?:please )?(?:(?:we|you) (?:must |should |will )?)?(?:do not |don t |must not |should not |no |without )?(?:(?:include|add|exclude|avoid|support|enable|integrate) )?/, "")
     .replace(/^(?:an?|the) /, "").replace(/ (?:is|are) (?:not included|not required|out of scope)$/, "");
@@ -224,6 +224,7 @@ function budgetConflicts(rows: Requirement[], batch: string, existing: Conflict[
   const candidates = rows.flatMap((row) => {
     if (row.category !== "budget" || row.status !== "confirmed" || row.intent !== "required") return [];
     return (row.currentEvidenceCount ? row.evidence.slice(0, row.currentEvidenceCount) : row.evidence).flatMap((span) => {
+      if (isBudgetMaximum(span.quote)) return [];
       const amount = span.quote.match(/\b(?:total project budget|total budget|overall project budget)\b[^.!?;]{0,25}?([₹$€£])\s*(\d+(?:[,.]\d+)*)/i);
       return amount ? [{ row, span, amount: amount[1] + amount[2].replaceAll(",", "") }] : [];
     });
@@ -239,7 +240,7 @@ function budgetConflicts(rows: Requirement[], batch: string, existing: Conflict[
         requirementIds: [...new Set([left.row.id, right.row.id])], evidence: [left.span, right.span] });
     }
   }
-  return conflicts;
+  return [...conflicts, ...budgetCeilingConflicts(rows, [...existing, ...conflicts], batch, answerId)];
 }
 
 const usabilityDecision = (row: Requirement) => row.category === "acceptance" &&
@@ -262,7 +263,7 @@ function decisionRisk(row: Requirement) {
 }
 
 function groundedSummary(requirements: Requirement[], proposed: Extraction["summary"], sources: Source[]) {
-  const confirmed = requirements.filter(({ status }) => status === "confirmed");
+  const confirmed = requirements.filter(({ status, intent }) => status === "confirmed" && intent !== "optional" && intent !== "future");
   const valid = proposed.map((item) => verifyEvidence(item, sources)).filter((span) =>
     span && confirmed.some((row) => row.evidence.some((item) => item.sourceId === span.sourceId && item.start === span.start && item.end === span.end)));
   return valid.length ? valid.map((span) => span?.quote).join(" / ") :
@@ -273,9 +274,13 @@ export function initialSnapshot(extraction: Extraction, source: Source): Analysi
   const sources = [source];
   const modelConflicts = groundConflicts(extraction, sources, "request");
   const rows = new Map<string, Requirement>();
+  const missingEvidence = new Map<string, Requirement["evidence"]>();
   for (const candidate of extraction.decisions) {
     const row = groundDecision(candidate, sources);
     if (!row) continue;
+    if (row.status === "missing" && candidate.evidence.length) {
+      missingEvidence.set(row.id, candidate.evidence.map((span) => verifyEvidence(span, sources)).filter((span) => span !== null));
+    }
     const previous = rows.get(row.key);
     if (!previous) rows.set(row.key, row);
     else if (previous.evidence.length && row.evidence.length && !sameEvidence(previous, row)) {
@@ -288,7 +293,7 @@ export function initialSnapshot(extraction: Extraction, source: Source): Analysi
   }
   const reconciled = reconcileCommitments([...rows.values()], source, modelConflicts);
   const conflicts = reconciled.conflicts;
-  const covered = completeCoverage(reconciled.rows, source, new Set(conflicts.flatMap(({ requirementIds }) => requirementIds)));
+  const covered = completeCoverage(reconciled.rows, source, new Set(conflicts.flatMap(({ requirementIds }) => requirementIds)), missingEvidence);
   conflicts.push(...scopeConflicts(covered, "request", conflicts), ...timelineConflicts(covered, "request", conflicts),
     ...budgetConflicts(covered, "request", conflicts));
   const requirements = distinctDecisions(markDisputed(covered, conflicts));
@@ -480,7 +485,7 @@ export function deriveAnalysis(snapshot: AnalysisSnapshot, state = "") {
 const markdownText = (text: string) => text.replace(/[\t\r\n]+/g, " ").replace(/[\\<>&`*_\[\]]/g, "\\$&");
 
 export function buildBrief(title: string, requirements: Requirement[], deliverables: string[], conflicts: Conflict[], summary = "") {
-  const confirmed = requirements.filter(({ status }) => status === "confirmed");
+  const confirmed = requirements.filter(({ status, intent }) => status === "confirmed" && intent !== "optional" && intent !== "future");
   const section = (heading: string, lines: string[]) =>
     [`## ${heading}`, "", ...(lines.length ? lines.map((line) => `- ${markdownText(line)}`) : ["To be confirmed." ]), ""];
   const confirmedFor = (category: Category) => confirmed
@@ -492,6 +497,10 @@ export function buildBrief(title: string, requirements: Requirement[], deliverab
     ...section("Confirmed requirements", confirmed.map(supportedText)),
     "## Deliverables", "", ...(deliverables.length ? deliverables.map((line) => `- [ ] ${markdownText(line)}`) : ["To be confirmed."]), "",
     ...section("Features", confirmedFor("features")),
+    ...(requirements.some(({ intent, status }) => intent === "optional" && status === "confirmed") ?
+      section("Optional features", requirements.filter(({ intent, status }) => intent === "optional" && status === "confirmed").map(supportedText)) : []),
+    ...(requirements.some(({ intent, status }) => intent === "future" && status === "confirmed") ?
+      section("Future scope", requirements.filter(({ intent, status }) => intent === "future" && status === "confirmed").map(supportedText)) : []),
     ...section("Design", confirmedFor("design")),
     ...section("Constraints", [...confirmedFor("constraints"), ...confirmedFor("integrations")]),
     ...section("Explicit exclusions", confirmed.filter(({ intent }) => intent === "excluded").map(supportedText)),

@@ -3,6 +3,7 @@ import { createApi } from "../../lib/server/api";
 import type { AuditMessages } from "../../lib/server/semantic-audit";
 import { AppError } from "../../lib/server/errors";
 import { shopAnswers, shopDeadline, shopExtraction, shopRequest } from "../clarification-fixtures";
+import { inventoryFixture } from "../coverage-cases";
 import { demoRequest, extraction, launchAnswer, launchExtraction, websiteExtraction } from "../fixtures";
 
 async function fixtureProvider(page: Page, failFirst = false, initial = websiteExtraction, clarification = launchExtraction,
@@ -244,4 +245,31 @@ test("keeps the workspace usable when semantic verification fails", async ({ pag
   await expect(page.getByText("Semantic verification was unavailable. Review the original source.").first()).toBeVisible();
   await page.getByRole("tab", { name: "Edit brief" }).click();
   await expect(page.getByLabel("Brief Markdown")).toHaveValue(/could not be semantically verified/i);
+});
+
+test("shows recovered inventory clauses consistently across the workspace", async ({ page }) => {
+  await fixtureProvider(page, false, inventoryFixture, launchExtraction, async (messages) => {
+    const { decisions } = JSON.parse(messages[1].content) as { decisions: { id: string }[] };
+    return { decisions: decisions.map(({ id }) => ({ id, verdict: "supported", issue: "none",
+      explanation: "Grounded inventory fixture.", evidence: [0] })) };
+  });
+  await page.goto("/workspace");
+  await page.getByRole("button", { name: "Inventory audit (fictional)" }).click();
+  await page.getByRole("button", { name: "Analyse Request" }).click();
+  const confirmed = page.getByRole("region", { name: "confirmed requirements", exact: true });
+  await expect(confirmed.getByRole("heading", { name: "Notify the manager only when stock falls below 10 units" })).toBeVisible();
+  await expect(confirmed.getByText(/Maximum budget/)).toBeVisible();
+  await page.getByRole("tab", { name: "Evidence audit" }).click();
+  await expect(page.getByRole("button", { name: "Supported 8", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /Notify the manager only when stock falls below 10 units.*Original request/i }).click();
+  await expect(page.locator("#source-pane mark")).toHaveText("Notify the manager only when stock falls below 10 units");
+  await page.getByRole("tab", { name: "Checklist" }).click();
+  await expect(page.getByRole("tabpanel").getByRole("checkbox")).toHaveCount(4);
+  await expect(page.getByRole("checkbox", { name: /barcode|payments|budget|colour-coded/i })).toHaveCount(0);
+  await page.getByRole("tab", { name: "Questions" }).click();
+  await expect(page.getByRole("tabpanel").getByText("When should the final work be delivered?", { exact: true })).toBeVisible();
+  await expect(page.getByRole("tabpanel").getByText(/barcode|colour-coded/i)).toHaveCount(0);
+  await page.getByRole("tab", { name: "Edit brief" }).click();
+  const brief = page.getByRole("textbox", { name: "Brief Markdown" });
+  await expect(brief).toHaveValue(/## Optional features[\s\S]*## Future scope[\s\S]*## Explicit exclusions[\s\S]*## Budget[\s\S]*₹40,000/);
 });

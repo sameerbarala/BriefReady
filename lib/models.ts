@@ -80,6 +80,7 @@ export const requirementSchema = proposedDecisionSchema.omit({ evidence: true })
   evidence: z.array(evidenceSchema),
   reviewReason: z.string().nullable(),
   semanticAudit: semanticAuditSchema.optional(),
+  scopeQualifier: z.enum(["conditional", "maximum_budget", "preference"]).optional(),
   commitmentDisplay: z.string().max(100).optional(),
   currentEvidenceCount: z.number().int().positive().max(4).optional(),
 });

@@ -32,6 +32,25 @@ These are measurements of local route handlers with real GroqCloud, separate fro
 
 An earlier attempt received a redacted 429 at the free-tier limit. A follow-up flower-shop scenario returned a conflict for the budget wording before the parser fix and an invalid extraction on the next provider attempt. The independently rerun BR-013 fixture above passed after the parser fix. The current hosted deployment was outside this verification scope.
 
+## Master Prompt 6.1
+
+This pass began from clean `main` at `7e1a3aa`. It fixes BR-014 through BR-016 in extraction, source coverage, and classification. The earlier manual inventory observation was 15% readiness, one confirmed, four unclear, two missing and five grounded. A new live call against the archived pre-fix checkout produced a different result and exposed the same budget bug plus loss of optional/future evidence. The original provider payload was unavailable.
+
+| Local GroqCloud run | HTTP | Grounded labelled clauses | Confirmed / unclear / missing | Readiness | Calls / elapsed |
+| --- | ---: | ---: | --- | ---: | --- |
+| Exact inventory, pre-fix checkout | 200 | 6/8 | 5 / 1 / 3 | 52% | 2 / 5.99 s |
+| Exact inventory, fixed checkout | 200 | 8/8 | 8 / 0 / 1 | 86% | 2 / 5.43 s |
+| Online shop, fixed checkout | 200 | 5/5 | 5 / 0 / 2 | 65% | 2 / 3.32 s |
+| Android app, fixed checkout | 200 | 4/4 | 4 / 0 / 4 | 45% | 2 / 2.50 s |
+
+All labelled rows in the fixed live runs were Supported. The live inventory checklist contained the four mandatory tasks, including the manager alert below 10 units. The only generated question was delivery timing. The brief rendered the ₹40,000 ceiling, payment exclusion, optional view and future scanning in their appropriate sections. The two other requests retained their explicit exclusions and numerical triggers in source-grounded rows.
+
+A later e-commerce verification returned HTTP 200 with all five classifications intact, but the audit marked all five Not verified and the brief asked the user to review the source. The isolated retry shown in the table returned five Supported verdicts, with HTTP 200 from both upstream calls. The earlier Not verified run did not capture the upstream status.
+
+Final local verification on Node.js 22.24.0 passed ESLint, TypeScript, the production Webpack build, 217 Vitest tests, 22 desktop/mobile Playwright tests, and `git diff --check`. The default commands skipped five opt-in Vitest tests and two opt-in Playwright tests.
+
+The literal recovery rules cover common English forms. Indirect wording, compound quotes, historical or conditional context, and the bounded coverage budget can still leave gaps for review. A successful semantic audit measures only represented claims. [Defect and test details](TESTING.md)
+
 ## Remaining Round 3 work
 
 The Requirement Dependency Engine and Versioned Brief History with Explicit Conflict Resolution remain future phases. The dependency pass can consume the reviewed requirements and stable IDs after audit reconciliation. It should distinguish a source dispute from a draft claim held for evidence review and derive blockers from the same requirements used by readiness. Versioned history can retain audited snapshots and link claim changes with the same stable source IDs and offsets. The [auditor design and evaluation](SEMANTIC_AUDITOR.md) document lists the measured errors, provider limits and reproduction commands.

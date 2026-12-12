@@ -5,6 +5,18 @@
 The default fixture suite validates the audited pipeline and preserves existing Round 2 regression coverage. The provider contract tests still assert extraction retry semantics and now also validate the separate audit wire operation. Live semantic judgment is measured with 31 held-out pairs and a separate opt-in application smoke test. [Dataset, confusion matrix and reproduction commands](SEMANTIC_AUDITOR.md) · [Local release checks and baseline](ROUND3_PROGRESS.md)
 
 
+## BR-014 through BR-016 · Master Prompt 6.1
+
+| Defect | Cause and regression |
+| --- | --- |
+| BR-014 | The fallback required a trigger-word match, skipped overlapping quotes and marked every recovered clause unclear. The representative replay now exercises missing staff/manager actions, exclusions, conditional recipient and threshold, and optional/future language. |
+| BR-015 | The general exclusion checks treated “must not exceed” as uncertainty, and fixed-budget processing lacked a distinct ceiling. The fix recovers the exact ceiling, keeps compatible fixed prices separate and flags a same-currency fixed price above the cap. |
+| BR-016 | The extraction prompt directed the model to put optional, future and conditional language under Unclear. The fresh live baseline even returned Missing with evidence for the optional/future items, which the grounding stage correctly strips from missing rows. The corrected prompt and source recovery preserve explicit intent independently of current scope. A Supported audit still cannot resolve genuine ambiguity. |
+
+The original manual run's raw provider payload was unavailable. A representative fixture on the archived pre-fix checkout reproduced one confirmed, four unclear and five grounded clauses; it had three missing rows, compared with two in the manual report. With the same fixture after the fix, eight labelled clauses are grounded and confirmed, including the optional and future records with their own intent. Only the four mandatory deliverables enter the checklist. Legacy optional-intent assertions now verify the explicit optional status and its continued exclusion from mandatory scope. Fixtures cover 26 labelled statements across six fictional request types, independent of the historical semantic benchmark.
+
+Run the credential-backed checks using `BRIEFREADY_COVERAGE_LIVE=inventory`, `ecommerce` or `mobile` with `node --env-file=.env.local node_modules/vitest/vitest.mjs run tests/coverage-live.test.ts`. Set `BRIEFREADY_COVERAGE_REPORT` to save the fictional response summary locally. [Round 3 verification results](ROUND3_PROGRESS.md)
+
 ## BR-013 · Master Prompt 5.2 clarification
 
 The pre-patch analysis detected both conflicts in the synthetic clothing-store request. Its clarification parser required a currency marker in labelled amounts and treated wording such as “This replaces the earlier budget” as another active amount. The generated model patch could also add a warning by comparing the selected value with the old dispute. A fixture replay against the published code reproduced **Open → Conflict → Open** for the exact three answers. The explicit replacement also stayed open when submitted immediately after a fresh analysis. The original hosted model responses were unavailable. The signed-state and browser checks isolate backend resolution from question display.
