@@ -1,3 +1,4 @@
+import { budgetQualifier } from "./budget-meaning";
 import { dependencyGraphSchema, inspectDependencies } from "./dependency-graph";
 import { z } from "zod";
 import { analysisSchema, sourceSchema, type AnalysisResult, type Requirement } from "./models";
@@ -36,7 +37,7 @@ const historySchema = z.strictObject({
     const evidence = [
       ...revision.snapshot.requirements.flatMap((row) => row.evidence),
       ...revision.snapshot.conflicts.flatMap((row) => row.evidence),
-      ...(revision.snapshot.resolutions ?? []).flatMap((event) => [event.selected, ...event.alternatives]),
+      ...(revision.snapshot.resolutions ?? []).flatMap((event) => [event.selected, ...event.previous ? [event.previous] : [], ...event.alternatives]),
     ];
     const available = new Set(revision.sourceIds);
     if (evidence.some(({ sourceId, start, end, quote }) => !available.has(sourceId) || start < 0 ||
@@ -68,8 +69,7 @@ function freeze<T extends object>(value: T): T {
 const normalize = (text: string) => text.normalize("NFC").trim().replace(/\s+/g, " ").replace(/[.!]+$/, "");
 const evidenceKey = ({ sourceId, start, end }: Requirement["evidence"][number]) => [sourceId, start, end];
 const qualifier = (row: Requirement) => row.category === "budget"
-  ? row.evidence[0] && /\b(?:maximum|capped at|not exceed|at most|up to|no more than|under)\b/i.test(row.evidence[0].quote)
-    ? "maximum_budget" : undefined
+  ? row.evidence[0] && budgetQualifier(row.evidence[0].quote)
   : row.scopeQualifier;
 
 function changes(before: Requirement, after: Requirement) {

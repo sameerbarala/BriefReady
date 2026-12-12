@@ -212,8 +212,14 @@ export function Workspace({ provider }: { provider: string | null }) {
         ? await submitAnalysis("analyse", { request: operation.request }, abort.signal)
         : await submitAnalysis("clarify", operation.type === "resolve" ? {
           state: result?.state, ...operation.choice, projectId: operation.projectId, revisionId: operation.revisionId,
-        } : { state: result?.state, questionId: operation.questionId, answer: operation.answer }, abort.signal);
+        } : { state: result?.state, questionId: operation.questionId, answer: operation.answer,
+          projectId: result?.projectId, revisionId: result?.projectId ? result.revisionId : undefined,
+        }, abort.signal);
       if (abort.signal.aborted) return;
+      if ("unchangedCommitment" in next) {
+        setNotice("That matches the existing commitment. The project is unchanged.");
+        return;
+      }
       const continuing = operation.type !== "analyse";
       const completed = continuing ? done.filter((id) => {
         const before = result?.deliverables.find((item) => item.id === id);

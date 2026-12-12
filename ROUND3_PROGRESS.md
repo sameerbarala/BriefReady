@@ -66,3 +66,7 @@ BR-017 addressed duplicate active decisions after clarification. At baseline, a 
 ## Master Prompt 8
 
 The history and conflict work starts from clean commit `5ce7916`, which includes BR-017 and BR-018. Version comparisons follow retired decision IDs to the authoritative row and preserve earlier sources. The full implementation scope, measured checks and limitations are in [Version history](VERSION_HISTORY.md).
+
+## Master Prompt 8.1
+
+BR-019 through BR-023 address source-backed budget qualifiers, evidence roles, repeat no-ops, preservation of approved commitments through sequential proposals, and duplicate contradiction explanations. Both local browser projects exercised the reported travel request with nine versions through two proposal decisions and two enquiry-form answers. [Version history](VERSION_HISTORY.md) · [Verification](TESTING.md)

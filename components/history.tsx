@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { commitmentEvidence } from "../lib/commitment-evidence";
 import { supportedText } from "../lib/analysis";
 import { compareSnapshots, type ProjectHistory } from "../lib/history";
 import { categoryLabel, type Evidence, type Requirement } from "../lib/models";
@@ -6,16 +7,19 @@ import { SectionHead } from "./results";
 
 const filters = ["all", "added", "removed", "modified", "reconciled"] as const;
 
-function Decision({ row, onEvidence }: { row?: Requirement; onEvidence: (spans: Evidence[], span?: Evidence) => void }) {
+function Decision({ row, snapshot, onEvidence }: { row?: Requirement; snapshot: ProjectHistory["revisions"][number]["snapshot"]; onEvidence: (spans: Evidence[], span?: Evidence) => void }) {
   if (!row) return <span>—</span>;
+  const conflict = snapshot.conflicts.find(({ requirementIds }) => requirementIds.includes(row.id));
+  const entries = commitmentEvidence(row, snapshot) ?? row.evidence.map((span) => ({ span, role: "" }));
   return <>
-    <strong>{supportedText(row) || row.description}</strong>
+    <strong>{conflict?.priorCommitment ? `Active commitment · ${supportedText(conflict.priorCommitment)}` :
+      supportedText(row) || row.description}</strong>
     <div>{categoryLabel[row.category]} · {row.status} · {row.intent}</div>
     <small>{row.id}{row.semanticAudit && ` · ${row.semanticAudit.verdict.replace("_", " ")}`}</small>
     {row.evidence.length > 0 && <details><summary>Evidence</summary>
-      {row.evidence.map((span, index) => <button className="text-link history-quote" type="button"
-        key={`${span.sourceId}-${span.start}`} onClick={() => onEvidence(row.evidence, span)}>
-        {index >= (row.currentEvidenceCount ?? row.evidence.length) ? "Historical · " : ""}“{span.quote}”
+      {entries.map(({ span, role }) => <button className="text-link history-quote" type="button"
+        key={`${span.sourceId}-${span.start}`} onClick={() => onEvidence(entries.map((entry) => entry.span), span)}>
+        {role && `${role} · `}“{span.quote}”
       </button>)}
     </details>}
   </>;
@@ -67,9 +71,9 @@ export function History({ history, onEvidence }: { history: ProjectHistory; onEv
     <table className="version-table">
       <caption>Decision changes from version {before.number} to version {after.number}</caption>
       <thead><tr><th scope="col">Version {before.number}</th><th scope="col">Version {after.number}</th></tr></thead>
-      <tbody>{changes.rows.filter(({ kind }) => filter === "all" || filter === kind).map(({ kind, before, after, fields }) =>
-        <tr key={`${before?.id}:${after?.id}`}><td><small className="change-kind">{kind}{fields.length ? ` · ${fields.join(", ")}` : ""}</small>
-          <Decision row={before} onEvidence={onEvidence} /></td><td><Decision row={after} onEvidence={onEvidence} /></td></tr>)}</tbody>
+      <tbody>{changes.rows.filter(({ kind }) => filter === "all" || filter === kind).map(({ kind, before: oldRow, after: newRow, fields }) =>
+        <tr key={`${oldRow?.id}:${newRow?.id}`}><td><small className="change-kind">{kind}{fields.length ? ` · ${fields.join(", ")}` : ""}</small>
+          <Decision row={oldRow} snapshot={before.snapshot} onEvidence={onEvidence} /></td><td><Decision row={newRow} snapshot={after.snapshot} onEvidence={onEvidence} /></td></tr>)}</tbody>
     </table>
     {!changes.rows.some(({ kind }) => filter === "all" || filter === kind) && <p>No decision changes match this comparison.</p>}
   </>;

@@ -41,11 +41,11 @@ function formatMoney({ unit: currency, cents }: Money) {
 }
 
 const history = /^(?:(?:this|that|it|which)\s+(?:explicitly\s+)?(?:replaces|supersedes|overrides)\b|(?:the\s+)?(?:earlier|previous|old|original|initial|superseded)\s+(?:project\s+)?(?:budget|deadline|delivery date)\s+(?:was|of)\b)/i;
-const budgetName = /^(?:(?:the|my|our)\s+)?(?:(?:final|approved|confirmed|agreed|total|overall|project|revised|new|updated)\s+)*budget(?:\s+range)?\b/i;
-const budgetSuffix = /\s+as\s+(?:the\s+)?(?:(?:final|approved|confirmed|agreed|total|overall|project)\s+)*budget$/i;
+const budgetName = /^(?:(?:the|my|our)\s+)?(?:(?:final|stated|approved|confirmed|agreed|total|overall|project|revised|new|updated)\s+)*budget(?:\s+range)?\b/i;
+const budgetSuffix = /\s+as\s+(?:the\s+)?(?:(?:final|stated|approved|confirmed|agreed|total|overall|project)\s+)*budget$/i;
 const lead = /^(?:(?:please\s+)?(?:use|consider only|make it|confirmed|it is)\s*[:,]?\s*)/i;
 const dateLabel = /^(?:(?:the|our)\s+)?(?:(?:confirmed|final|approved|agreed|new|revised|updated|public)\s+)*(?:(?:(?:delivery|hand[ -]?(?:off|over)|launch|design approval|development completion|testing)\s+)?(?:deadline|date)|(?:final\s+)?delivery|deliver|launch)\b/i;
-const linkValue = /^\s*(?:(?:has moved to|is revised to|was revised to|is set at|will be|must be|is|of|by|on|at)\b\s*|[:=]\s*)*/i;
+const linkValue = /^\s*(?:(?:remains|stays at|has moved to|is revised to|was revised to|is set at|will be|must be|is|of|by|on|at)\b\s*|[:=]\s*)*/i;
 const reject = /\s*,?\s+(?:not|instead of|rather than)\s+/i;
 const standaloneAction = /^(?:can|could|may|maybe|might|please confirm|should|would|is|was|what|when|which|whether)\b/i;
 

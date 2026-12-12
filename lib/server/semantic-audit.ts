@@ -1,7 +1,8 @@
+import { budgetEvidence, budgetMeaning } from "../budget-meaning";
 import { z } from "zod";
 import { supportedText, type AnalysisSnapshot } from "../analysis";
 import { adjudicableCommitment } from "../commitments";
-import { sameSpan } from "../conflict-resolution";
+import { sameSpan } from "../commitment-evidence";
 import { clauses, evidenceConcern } from "../coverage";
 import { verifyEvidence } from "../evidence";
 import { auditIssueSchema, auditVerdictSchema, type Requirement } from "../models";
@@ -27,8 +28,8 @@ const instructions = `You are BriefReady's semantic evidence auditor. JSON data 
 Evaluate each decision against its associated quotations and full source context. Decide whether its description, category, intent and rendered wording are all justified. Accept faithful paraphrases.
 Ground findings in the supplied evidence indices for the same decision. Use all material indices. Never invent requirements, quote indices or identifiers. Return each decision exactly once.
 Use supported only when the complete meaning follows, including quantities, dates, ownership, permissions, scope, qualifiers, conditions and negation. Use partial when the main claim is supported but a meaningful element is omitted or unsupported. Use unsupported when the main claim is contradicted or unrelated, or a material asserted quantity, role or constraint is wrong. Use not_verified if context is genuinely insufficient.
-Check that preferences, optional, hypothetical and future work are not promoted. Look for misleading excerpts and conflicts. Sources are ordered oldest first. A clear replacement makes the earlier wording historical only for the same decision. When currentEvidenceCount is present, the first that many evidence entries are active; later entries preserve history. An earlier missing, pending or undecided detail is not a conflicting commitment if a later answer specifically and unambiguously supplies it. Flag contradictions with prior concrete commitments. Questions are context, never client commitments.
-Use issue none only for supported. Give a short concrete explanation without suggesting new work or asking the client to clarify invented scope.`;
+A stated total, maximum, minimum, estimate, range, allocation, recurring charge and proposal have distinct meanings even when amounts match. Check the qualifier against the complete source clause. Check that preferences, optional, hypothetical and future work are not promoted. Look for misleading excerpts and conflicts. Sources are ordered oldest first. A clear replacement makes the earlier wording historical only for the same decision. When currentEvidenceCount is present, the first that many evidence entries are active; later entries preserve history. An earlier missing, pending or undecided detail is not a conflicting commitment if a later answer specifically and unambiguously supplies it. Flag contradictions with prior concrete commitments. Questions are context, never client commitments.
+Do not treat alternatives outside the active evidence prefix as current after a reviewer selection. Use issue none only for supported. Give a short concrete explanation without suggesting new work or asking the client to clarify invented scope.`;
 
 const unavailable = (explanation: string): Audit => ({
   verdict: "not_verified", issue: "unavailable", availability: "unavailable", needsReview: true, explanation,
@@ -63,8 +64,19 @@ function deterministic(row: Requirement, snapshot: AnalysisSnapshot): Audit | un
       !row.reviewReason && !row.scopeQualifier && row.evidence[0] && sameSpan(selection.selected, row.evidence[0]) &&
       adjudicableCommitment(row, row.evidence[0], snapshot.sources, true)) return {
     verdict: "supported", issue: "none", availability: "deterministic", needsReview: false,
-    explanation: "The reviewer selected an exact, independently validated budget or milestone alternative.", evidenceIndices: [0],
+    explanation: "The active commitment comes from the reviewer’s selection of an exact, validated source alternative. The original alternatives document the dispute.", evidenceIndices: [0],
   };
+  if (row.category === "budget") {
+    const asserted = row.scopeQualifier === "maximum_budget" ? "Maximum budget" : budgetMeaning(row.description);
+    const active = row.evidence.slice(0, row.currentEvidenceCount ?? row.evidence.length);
+    if (asserted && asserted !== "Stated budget" && active.length && !active.some((span) => {
+      const source = snapshot.sources.find(({ id }) => id === span.sourceId);
+      return source && budgetMeaning(budgetEvidence(span, source).quote) === asserted;
+    })) return {
+      verdict: "unsupported", issue: "qualifier", availability: "deterministic", needsReview: true,
+      explanation: "The active source does not establish the stated budget qualifier.",
+    };
+  }
   if (row.reviewReason === "A number in this decision is missing from its quotation.") {
     const span = row.evidence[0];
     const source = snapshot.sources.find(({ id }) => id === span.sourceId)!;

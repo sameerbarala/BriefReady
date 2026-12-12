@@ -1,3 +1,4 @@
+import { budgetEvidence, budgetMeaning } from "./budget-meaning";
 import { clarificationAlias, explicitProviderAnswer } from "./reconciliation";
 import { inspectDependencies } from "./dependency-graph";
 import { buildDependencyGraph } from "./dependency-profiles";
@@ -71,11 +72,33 @@ function groundDecision(candidate: ProposedDecision, sources: Source[], existing
     !appearance.test(candidate.description);
   const category = existingCategory ?? (usability ? "acceptance" : visual ? "design" : candidate.category);
   let evidence = verified;
+  let budgetDescription: string | undefined;
+  let proposedBudget = false;
+  let scopeQualifier: Requirement["scopeQualifier"];
+  if (category === "budget" && candidate.status === "confirmed" && verified.length === 1) {
+    const span = verified[0];
+    const source = sourceFor(span.sourceId);
+    const contextual = budgetEvidence(span, source);
+    const inferred = budgetMeaning(contextual.quote);
+    const asserted = budgetMeaning(candidate.description);
+    proposedBudget = inferred === "Proposed budget";
+    if (inferred && !evidenceConcern(contextual, source, intent)) {
+      const mismatched = asserted && inferred !== asserted;
+      const clippedQualifier = inferred !== "Stated budget" && inferred !== budgetMeaning(span.quote);
+      if (mismatched || clippedQualifier) {
+        budgetDescription = contextual.quote.slice(0, 240);
+        evidence = [contextual];
+      }
+      if (isBudgetMaximum(contextual.quote)) scopeQualifier = "maximum_budget";
+    }
+  }
   let reviewReason: string | null = null;
   if (candidate.status !== "missing") {
     const concern = verified.map((span) => evidenceConcern(span, sourceFor(span.sourceId), intent)).find(Boolean);
     if (verified.length !== candidate.evidence.length) {
       reviewReason = "Some supporting quotations could not be located exactly.";
+    } else if (proposedBudget) {
+      reviewReason = "The source proposes a budget for review.";
     } else if (concern) {
       reviewReason = concern;
     } else if (candidate.status === "confirmed" && category === "budget" && intent === "required" &&
@@ -105,10 +128,11 @@ function groundDecision(candidate: ProposedDecision, sources: Source[], existing
   return {
     ...candidate,
     category, intent, needsReview: candidate.needsReview && !statedQuality,
-    description: evidence.some((span, index) => span !== verified[index]) ? evidence.map(({ quote }) => quote).join(" / ") : candidate.description,
+    description: budgetDescription ?? (evidence.some((span, index) => span !== verified[index]) ? evidence.map(({ quote }) => quote).join(" / ") : candidate.description),
     id: slugToId(candidate.key),
     status: reviewReason ? "unclear" : candidate.status,
     evidence,
+    ...(scopeQualifier && { scopeQualifier }),
     reviewReason,
   };
 }
@@ -172,7 +196,7 @@ export interface AnalysisSnapshot {
 function markDisputed(requirements: Requirement[], conflicts: Conflict[]) {
   return requirements.map((row): Requirement => {
     const conflict = conflicts.find(({ requirementIds, evidence }) => requirementIds.includes(row.id) ||
-      row.evidence.some((span) => evidence.some((item) =>
+      row.evidence.slice(0, row.currentEvidenceCount ?? row.evidence.length).some((span) => evidence.some((item) =>
         item.sourceId === span.sourceId && item.start === span.start && item.end === span.end)));
     if (!conflict) return row;
     return { ...row, status: "unclear", evidence: row.evidence.length ? row.evidence : conflict.evidence,
@@ -325,9 +349,21 @@ export function applyClarification(
   const { addressed, cleared, introduced, coveredBySourceConflict, handledTopic } =
     resolveSourceConflicts(rows, prior.conflicts, prior.sources, source, target);
   const priorConflicts = prior.conflicts.filter(({ id }) => !cleared.has(id));
+  const approved = prior.requirements.filter((row) => row.status === "confirmed" && row.currentEvidenceCount &&
+    (row.category === "budget" || row.category === "timeline"));
+  const overlaps = (a: Requirement["evidence"][number], b: Requirement["evidence"][number]) =>
+    a.sourceId === b.sourceId && a.start < b.end && b.start < a.end;
+  const historical = approved.flatMap((row) => row.evidence.slice(row.currentEvidenceCount));
+  const active = approved.flatMap((row) => row.evidence.slice(0, row.currentEvidenceCount));
   const newConflicts = [...introduced, ...groundConflicts(extraction, sources, source.id)
     .filter(({ evidence, requirementIds }) => evidence.some(({ sourceId }) => sourceId === source.id) &&
-      !requirementIds.some((id) => addressed.has(id)) && !evidence.every(coveredBySourceConflict))];
+      !requirementIds.some((id) => addressed.has(id)) && !evidence.every(coveredBySourceConflict))
+    .flatMap((conflict) => {
+      const evidence = conflict.evidence.filter((span) => active.some((item) => overlaps(span, item)) ||
+        !historical.some((item) => overlaps(span, item)));
+      if (evidence.length < 2) return [];
+      return [{ ...conflict, evidence }];
+    })];
   const affected = new Set(newConflicts.flatMap(({ requirementIds }) => requirementIds));
   const candidates = extraction.decisions.length ? extraction.decisions : explicitProviderAnswer(target, source);
   for (const candidate of candidates) {
@@ -508,8 +544,12 @@ export function buildBrief(title: string, requirements: Requirement[], deliverab
   const confirmed = requirements.filter(({ status, intent }) => status === "confirmed" && intent !== "optional" && intent !== "future");
   const section = (heading: string, lines: string[]) =>
     [`## ${heading}`, "", ...(lines.length ? lines.map((line) => `- ${markdownText(line)}`) : ["To be confirmed." ]), ""];
-  const confirmedFor = (category: Category) => confirmed
-    .filter((row) => row.category === category && row.intent !== "excluded").map(supportedText);
+  const confirmedFor = (category: Category) => [
+    ...confirmed.filter((row) => row.category === category && row.intent !== "excluded").map(supportedText),
+    ...conflicts.flatMap(({ priorCommitment, evidence }) => priorCommitment?.category === category
+      ? [`Current approved commitment · ${supportedText(priorCommitment)}`,
+        ...evidence.slice(1).map(({ quote }) => `Pending proposal · ${quote}`)] : []),
+  ];
   return [
     `# ${markdownText(title)}`, "", "AI-assisted working draft for human review.", "",
     ...section("Project overview", summary ? [summary] : confirmedFor("scope")),
@@ -534,6 +574,6 @@ export function buildBrief(title: string, requirements: Requirement[], deliverab
       (row) => `- Extraction needs review · ${markdownText(row.semanticAudit!.explanation)}`),
     ...(requirements.some(({ semanticAudit }) => semanticAudit?.verdict === "not_verified")
       ? ["", "Some grounded decisions could not be semantically verified. Review their source before using this draft."] : []),
-    ...conflicts.map(({ evidence }) => `- Review conflicting wording · ${markdownText(evidence.map(({ quote }) => quote).join(" / "))}`),
+    ...conflicts.filter(({ priorCommitment }) => !priorCommitment).map(({ evidence }) => `- Review conflicting wording · ${markdownText(evidence.map(({ quote }) => quote).join(" / "))}`),
   ].join("\n").trimEnd() + "\n";
 }

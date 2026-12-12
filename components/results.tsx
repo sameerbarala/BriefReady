@@ -1,5 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { ArrowUpRight, Check, CircleHelp, Copy, FileCheck2, Quote, TriangleAlert } from "lucide-react";
+import { supportedText } from "../lib/analysis";
+import { budgetMeaning } from "../lib/budget-meaning";
+import { commitmentEvidence, distinctExplanations } from "../lib/commitment-evidence";
 import { plainDescription } from "../lib/decisions";
 import { auditVerdictSchema, categoryLabel, isSemanticallyRejected, MAX_ANSWER, type AnalysisResult, type Evidence, type Requirement } from "../lib/models";
 
@@ -38,11 +41,30 @@ export function Readiness({ result, onSource }: { result: AnalysisResult; onSour
 
 type ShowEvidence = (spans: Evidence[], span?: Evidence) => void;
 
-export function Quotes({ spans, onEvidence }: { spans: Evidence[]; onEvidence: ShowEvidence }) {
+export function Quotes({ spans, onEvidence, roles }: { spans: Evidence[]; onEvidence: ShowEvidence; roles?: string[] }) {
   return spans.length > 0 && <div className="quotes">{spans.map((span, index) =>
     <button type="button" className="quote-link" key={`${span.sourceId}-${span.start}-${index}`}
-      onClick={() => onEvidence(spans, span)}><Quote size={14} /><span>“{span.quote}”<small>{span.sourceId === "request" ? "Original request" : `Client answer ${span.sourceId.split("-").at(-1)}`}</small></span><ArrowUpRight size={14} />
+      onClick={() => onEvidence(spans, span)}><Quote size={14} /><span>“{span.quote}”<small>{span.sourceId === "request" ? "Original request" : `Client answer ${span.sourceId.split("-").at(-1)}`}{roles?.[index] && ` · ${roles[index]}`}</small></span><ArrowUpRight size={14} />
     </button>)}</div>;
+}
+
+export function DecisionEvidence({ row, context, onEvidence, fallback = row.evidence }: {
+  row: Requirement; context: Pick<AnalysisResult, "conflicts" | "resolutions">; onEvidence: ShowEvidence; fallback?: Evidence[];
+}) {
+  const entries = commitmentEvidence(row, context);
+  if (!entries) return <Quotes spans={fallback} onEvidence={onEvidence} />;
+  const active = context.conflicts.find(({ requirementIds }) => requirementIds.includes(row.id))?.priorCommitment ??
+    (row.status === "confirmed" ? row : undefined);
+  const current = entries.filter(({ role }) => role === "Active commitment");
+  const pending = entries.filter(({ role }) => role === "Pending proposal" || role === "Unresolved alternative");
+  const historical = entries.filter((entry) => !current.includes(entry) && !pending.includes(entry));
+  const quotes = (group: typeof entries) =>
+    <Quotes spans={group.map(({ span }) => span)} roles={group.map(({ role }) => role)} onEvidence={onEvidence} />;
+  return <>
+    {active && current.length > 0 && <p><strong>Active commitment · {supportedText(active)}</strong></p>}
+    {quotes([...current, ...pending])}
+    {historical.length > 0 && <details><summary>Historical evidence</summary>{quotes(historical)}</details>}
+  </>;
 }
 
 const auditLabels = {
@@ -80,7 +102,7 @@ export function SemanticAudit({ result, onEvidence, onDecision }: {
         <p>{audit?.explanation ?? "This analysis has no semantic verdict for this claim."}</p>
         {audit?.availability === "unavailable" && isSemanticallyRejected(audit) && <p>The latest verification was unavailable.</p>}
         {correction && <p><strong>Suggested source wording</strong> · {correction.quote}</p>}
-        <Quotes spans={evidence} onEvidence={onEvidence} />
+        <DecisionEvidence row={row} context={result} fallback={evidence} onEvidence={onEvidence} />
         <button className="text-link" type="button" onClick={() => onDecision(row.id)}>Review requirement <ArrowUpRight size={14} /></button>
       </article>;
     })}</div> : <p className="empty-line">No claims in this view.</p>}
@@ -111,11 +133,15 @@ export function Requirements({ result, onEvidence, decisionJump }: {
       return <section className="decision-group" key={status} aria-label={`${status} requirements`}>
         <div className="group-heading"><Status status={status} /><span>{rows.length}</span></div>
         {rows.length ? rows.map((row) => <article className={`decision${row.id === decisionJump ? " decision-selected" : ""}`} key={row.id} id={row.id} tabIndex={-1}>
-          <div className="decision-meta"><h3>{plainDescription(row)}</h3><p className="decision-category">{categoryLabel[row.category]}{row.scopeQualifier === "maximum_budget" && " · Maximum budget"}{row.scopeQualifier === "conditional" && " · Conditional"}{row.scopeQualifier === "preference" && " · Preference"}{row.intent === "excluded" && " · Exclusion"}{row.intent === "optional" && " · Optional"}{row.intent === "future" && " · Future"}</p></div>
+          <div className="decision-meta"><h3>{plainDescription(row)}</h3><p className="decision-category">{categoryLabel[row.category]}{row.category === "budget" && row.evidence[0] &&
+            (row.scopeQualifier === "maximum_budget" ? " · Maximum budget" : !row.currentEvidenceCount && budgetMeaning(row.evidence[0].quote)
+              ? ` · ${budgetMeaning(row.evidence[0].quote)}` : "")}{row.scopeQualifier === "conditional" && " · Conditional"}{row.scopeQualifier === "preference" && " · Preference"}{row.intent === "excluded" && " · Exclusion"}{row.intent === "optional" && " · Optional"}{row.intent === "future" && " · Future"}</p></div>
           {!!row.evidence.length && <p>Semantic audit · {auditLabels[row.semanticAudit?.verdict ?? "not_verified"]}</p>}
-          {row.status !== "confirmed" && row.explanation && <p>{row.explanation}</p>}
-          {row.reviewReason && <p className="review-note"><TriangleAlert size={15} /> {row.reviewReason}</p>}
-          <Quotes spans={row.evidence} onEvidence={onEvidence} />
+          {distinctExplanations([row.status !== "confirmed" ? row.explanation : "", row.reviewReason ?? ""])
+            .filter((text) => !result.conflicts.some(({ requirementIds, explanation }) => requirementIds.includes(row.id) &&
+              distinctExplanations([explanation, text]).length === 1))
+            .map((text) => <p className="review-note" key={text}><TriangleAlert size={15} /> {text}</p>)}
+          <DecisionEvidence row={row} context={result} onEvidence={onEvidence} />
         </article>) : <p className="empty-line">No {status} decisions identified.</p>}
       </section>;
     })}
@@ -169,9 +195,17 @@ export function Questions({ result, answerKey, onAnswer, onSelect, onSubmit, ans
     <SectionHead title="Client questions" description="Ask the highest-impact questions first, then record the client’s answers."
       actions={<button className="button button-outline button-small" type="button" disabled={!result.questions.some(({ status }) => status === "open")} onClick={() => onCopy()}><Copy size={15} /> Copy open questions</button>} />
     {!!result.clarifications.length && <div className="potential recorded-answers">
-      <h3>Recorded client answers</h3><ol>{result.clarifications.map((entry) => <li key={entry.id}>
-        <strong>{entry.question}</strong><p>{entry.text}</p><span className="priority">{entry.outcome === "conflict" ? "Needs conflict review" : entry.outcome === "open" ? "Still open" : entry.outcome === "review" ? "Needs evidence review" : "Resolved"}</span>
-      </li>)}</ol>
+      <h3>Recorded client answers</h3><ol>{result.clarifications.map((entry) => {
+        const outcome = result.resolutions?.findLast(({ alternatives }) => alternatives.some(({ sourceId }) => sourceId === entry.id));
+        const approved = result.resolutions?.some(({ selected }) => selected.sourceId === entry.id);
+        const reviewed = outcome && (approved
+          ? outcome.selected.sourceId === entry.id ? "Accepted proposal" : "Previously approved commitment"
+          : outcome.action === "reject" ? "Rejected proposal" : "Unselected proposal");
+        return <li key={entry.id}>
+          <strong>{entry.question}</strong><p>{entry.text}</p><span className="priority">{reviewed ||
+            (entry.outcome === "conflict" ? "Needs conflict review" : entry.outcome === "open" ? "Still open" : entry.outcome === "review" ? "Needs evidence review" : "Resolved")}</span>
+        </li>;
+      })}</ol>
     </div>}
     <div className="rows">{result.questions.length ? result.questions.map((question) => {
       const related = result.requirements.find(({ id }) => id === question.requirementId);
@@ -179,7 +213,7 @@ export function Questions({ result, answerKey, onAnswer, onSelect, onSubmit, ans
         <div className="question-meta"><span className={`priority ${question.priority}`}>{question.priority} priority</span><span>{question.status === "open" ? "Open" : "Resolved"}</span></div>
         <h3>{question.text}</h3>
         {related?.explanation && <p>{related.explanation}</p>}
-        {question.status === "resolved" && <Quotes spans={related?.evidence ?? []} onEvidence={onEvidence} />}
+        {question.status === "resolved" && related && <DecisionEvidence row={related} context={result} onEvidence={onEvidence} />}
         <div className="inline-actions"><button className="text-link" type="button" onClick={() => onCopy(question.text)} aria-label={`Copy question: ${question.text}`}><Copy size={14} /> Copy question</button>
           <button className="text-link" type="button" onClick={() => onDecision(question.requirementId)}>Related decision <ArrowUpRight size={14} /></button>
           {question.status === "open" && <button className="text-link" type="button" onClick={() => onSelect(answerKey === question.id ? null : question.id)} disabled={busy} aria-expanded={answerKey === question.id}>{answerKey === question.id ? "Close answer" : "Add client answer"}</button>}</div>

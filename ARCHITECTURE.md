@@ -65,3 +65,9 @@ After semantic audit, a single supported authority can retire an equivalent open
 ## Version history and explicit conflict resolution
 
 The workspace records material changes after the API has audited and reconciled the signed analysis. Stored sources are shared across immutable display snapshots. A signed project ID and canonical state digest bind conflict actions to the project and revision supplied with the action. Exact source evidence and a server-derived choice determine the transition. The same clarification route and guard protect both typed answers and explicit selections. A deterministic semantic check validates supported budget and milestone choices, and derived questions, risks, dependencies and brief use the resulting authority. [Version history](VERSION_HISTORY.md)
+
+### Commitment authority and presentation
+
+Clarification extraction receives the active evidence prefix for each reviewed prior decision. Adjudicated alternatives remain in the source archive. Conflict aggregation excludes superseded spans from provider-reported disputes, and independently parsed proposals attach to the existing decision. A pending dispute retains the prior authority in its signed record while readiness and dependencies reflect the open review. The generated brief labels the approved and proposed amounts separately.
+
+For a signed target, an exact equivalent money or calendar value returns a no-op before extraction, auditing, dependency derivation or new state issuance. Money comparison includes currency and keeps fixed values distinct from ceilings, floors, estimates, allocations and recurring charges. The browser includes project and revision identity with clarification submissions. [Version history](VERSION_HISTORY.md)

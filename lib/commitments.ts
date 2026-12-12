@@ -1,3 +1,4 @@
+import { budgetMeaning } from "./budget-meaning";
 import { answerCommitment, inferBudgetCurrency, sameCommitment } from "./commitment-answer";
 import { clauses, evidenceConcern, exactSpan, isBudgetMaximum, isInstructionEvidence } from "./coverage";
 import { combineEvidence, dateMentions, datesDisagree, decisionTopic, timelineTopic } from "./decisions";
@@ -61,6 +62,7 @@ function statements(source: Source): Statement[] {
     const text = part.text.trim();
     const absolute = part.start + part.text.indexOf(text);
     if (!text || text.length > 500 || isBudgetMaximum(text)) return [];
+    if (budgetLabel.test(text) && ["Maximum budget", "Minimum budget", "Estimated budget", "Recurring charge"].includes(budgetMeaning(text) ?? "")) return [];
     const evidence = exactSpan(source, text, absolute);
     if (!evidence || isInstructionEvidence(evidence, source)) return [];
     let topic: Topic | undefined;
@@ -237,25 +239,54 @@ function singleCommitment(group: Group, source: Source) {
   return exactSpan(source, source.text.slice(start, end), start) ?? undefined;
 }
 
+const projectBudgetSubject = /\bbudget\b/i;
+
 function explicitProposal(text: string) {
-  return /^(?:the client (?:has )?)?propos(?:es|ed) (?:changing|moving|revising) (?:the )?(?:(?:approved|agreed|confirmed|current) )?(?:(?:total|project) )?(?:budget|delivery date|deadline) to\s+/i.exec(text);
+  return /^(?:(?:the client (?:has )?)?propos(?:es|ed) (?:changing|moving|revising) (?:the )?(?:(?:approved|agreed|confirmed|current) )?(?:(?:total|project) )*(?:budget|delivery date|deadline|launch date) to|(?:(?:the|our) )?proposed (?:(?:new|revised|updated|total|overall|project|final) )*(?:budget|delivery date|deadline|launch date) (?:is|would be))\s+/i.exec(text);
+}
+
+export function commitmentTopic(row: Requirement): { id: string; category: "budget" | "timeline" } | undefined {
+  if (row.category === "budget") return budgetTopic;
+  const topic = row.category === "timeline" && decisionTopic(row);
+  return topic ? { id: topic.id, category: "timeline" } : undefined;
+}
+
+export function isEquivalentCommitment(row: Requirement, sources: Source[], answer: Source) {
+  const active = row.evidence[0];
+  const [part, ...rest] = statementParts(answer.text);
+  if (!active || !part || rest.length) return false;
+  const text = part.text.trim();
+  const offset = answer.text.indexOf(text);
+  const span = exactSpan(answer, text, offset);
+  if (!span) return false;
+  const supplied = adjudicableCommitment(row, span, [answer], true);
+  const effective = adjudicableCommitment(row, active, sources, true);
+  return Boolean(supplied && effective && sameCommitment(supplied.values, effective.values));
 }
 
 export function adjudicableCommitment(row: Requirement, span: Evidence, sources: Source[], proposed = false) {
   const origin = sources.find(({ id }) => id === span.sourceId);
   if (!origin || origin.text.slice(span.start, span.end) !== span.quote || isInstructionEvidence(span, origin) ||
-      origin.text.slice(span.end).trimStart().startsWith("?")) return;
+      /^\s*(?:\?|(?:but\s+|however\s+|,\s*)?(?:only if|if|unless|provided that|subject to)\b)/i
+        .test(origin.text.slice(span.end))) return;
   const text = span.quote.trim().replace(/[.!]$/, "");
-  if (isBudgetMaximum(text) || allocatedBudget.test(text)) return;
-  const topic = row.category === "budget" ? budgetTopic : decisionTopic(row);
-  if (!topic || (row.category !== "budget" && row.category !== "timeline")) return;
+  const meaning = budgetMeaning(text);
+  if (row.category === "budget" && (allocatedBudget.test(text) ||
+      ["Maximum budget", "Minimum budget", "Estimated budget", "Budget allocation", "Recurring charge"].includes(meaning ?? ""))) return;
+  const topic = commitmentTopic(row);
+  if (!topic) return;
   const proposal = proposed && origin.kind === "clarification" ? explicitProposal(text) : null;
-  if (proposal && (row.category === "budget" ? !/\bbudget\b/i.test(proposal[0]) :
+  if (proposal && (row.category === "budget" ? !projectBudgetSubject.test(proposal[0]) :
     timelineTopic(proposal[0])?.id !== topic.id)) return;
   const neutral = proposal ? text.slice(proposal[0].length) : text;
   const supplied = { ...origin, text: neutral };
+  // Prior inactive values may have other currencies. Only the active quote or its
+  // normalized display can supply the default for a bare new amount.
+  const context = row.evidence[0];
+  const inferred = inferBudgetCurrency(context && row.commitmentDisplay
+    ? [{ ...context, quote: row.commitmentDisplay }] : context ? [context] : []);
   const parsed = answerCommitment(supplied, [{ text: neutral, start: 0 }],
-    { id: topic.id, category: row.category }, true, inferBudgetCurrency([span, ...row.evidence])).current;
+    topic, true, inferred).current;
   return parsed && { ...parsed, evidence: span, display: parsed.display ?? (proposal ? neutral : undefined) };
 }
 
@@ -289,9 +320,7 @@ export function resolveSourceConflicts(
     const tracked = row.status === "confirmed" && row.intent === "required" &&
       (row.category === "budget" || row.category === "timeline") && Boolean(row.currentEvidenceCount);
     if (!sourceDispute && !tracked) continue;
-    const topic = row.category === "budget" ? budgetTopic : decisionTopic(row) && {
-      id: decisionTopic(row)!.id, category: "timeline" as const,
-    };
+    const topic = commitmentTopic(row);
     if (!topic) continue;
     const inferred = topic.category === "budget" ? inferBudgetCurrency([...row.evidence, ...(sourceDispute?.evidence ?? [])]) : undefined;
     const targeted = row.id === target?.id;
@@ -329,20 +358,22 @@ export function resolveSourceConflicts(
     topics.add(topic.id);
     handled.push(...evidence, active, ...proposals.map(({ evidence }) => evidence));
     const alternatives = proposals.filter(({ values }) => !sameCommitment(values, effective.values));
+    const competing = conflicting ? evidence : current && !sameCommitment(current.values, effective.values) ? [current.evidence] : [];
     if (conflicting || (current && !sameCommitment(current.values, effective.values)) || alternatives.length) {
       // Older alternatives on this same decision are historical. A provider may
       // cite them when reporting the new dispute, so fold that report into this one.
       handled.push(...row.evidence);
       introduced.push({ id: `${sourceConflict}${row.id}-${source.id}`, requirementIds: [row.id],
         explanation: "The latest answer conflicts with the currently confirmed commitment.",
-        evidence: combineEvidence([active, ...evidence, ...alternatives.map(({ evidence }) => evidence)]), priorCommitment: row });
+        evidence: combineEvidence([active, ...competing, ...alternatives.map(({ evidence }) => evidence)]), priorCommitment: row });
     }
   }
   return {
     addressed, cleared, introduced,
     coveredBySourceConflict: (span: Evidence) => handled.some((evidence) => overlaps(span, evidence)),
     handledTopic: (row: Requirement) => row.category === "budget"
-      ? topics.has(budgetTopic.id) && !allocatedBudget.test([row.description, ...row.evidence.map(({ quote }) => quote)].join(" "))
+      ? topics.has(budgetTopic.id) && !allocatedBudget.test([row.description, ...row.evidence.map(({ quote }) => quote)].join(" ")) &&
+        !row.evidence.some(({ quote }) => ["Maximum budget", "Minimum budget", "Estimated budget", "Recurring charge"].includes(budgetMeaning(quote) ?? ""))
       : topics.has(decisionTopic(row)?.id ?? ""),
   };
 }

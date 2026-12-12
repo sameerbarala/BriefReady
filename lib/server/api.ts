@@ -1,3 +1,4 @@
+import { isEquivalentCommitment } from "../commitments";
 import { randomUUID } from "node:crypto";
 import { conflictChoices, resolveConflict, revisableDecisions } from "../conflict-resolution";
 import { reconcileVerifiedDecisions } from "../reconciliation";
@@ -90,12 +91,14 @@ interface Dependencies {
 const live: Dependencies = { provider: configuredProvider, secret: stateSigningSecret, guard };
 
 export function createApi(dependencies: Dependencies = live) {
-  function route(action: (request: Request, secret: string) => Promise<AnalysisSnapshot>) {
+  function route(action: (request: Request, secret: string) => Promise<AnalysisSnapshot | { unchanged: true }>) {
     return async (request: Request) => {
       try {
         dependencies.guard(request);
         const secret = dependencies.secret();
-        const snapshot = reconcileVerifiedDecisions(await action(request, secret));
+        const result = await action(request, secret);
+        if ("unchanged" in result) return Response.json({ unchangedCommitment: true }, { headers: uncacheable });
+        const snapshot = reconcileVerifiedDecisions(result);
         const expiresAt = stateExpiry();
         const state = sealState(snapshot, secret, expiresAt);
         if (state.length > 320_000) throw new AppError("analysis_too_large", 422, "This analysis has too many details. Try a more focused request.");
@@ -135,7 +138,14 @@ export function createApi(dependencies: Dependencies = live) {
         return auditSnapshot(next, undefined, request.signal, prior);
       }
       const input = validated(clarificationInputSchema, body, `Enter a client answer between 1 and ${MAX_ANSWER.toLocaleString("en")} characters.`);
-      const prior = reconcileVerifiedDecisions(openState(input.state, secret));
+      const signed = openState(input.state, secret);
+      if (input.revisionId && (revisionId(signed) !== input.revisionId || signed.projectId !== input.projectId))
+        throw new AppError("question_unavailable", 409, "This answer is for a different project revision. Review the current decision.");
+      const prior = reconcileVerifiedDecisions(signed);
+      const source: Source = { id: `answer-${prior.clarifications.length + 1}`, kind: "clarification", questionId: input.questionId, text: input.answer };
+      if (prior.clarifications.at(-1)?.questionId === input.questionId &&
+          prior.clarifications.at(-1)?.text.trim() === input.answer.trim() && input.questionId.startsWith("revision-"))
+        return prior;
       const revisionTarget = prior.requirements.find((row) => input.questionId === `revision-${row.id}` &&
         revisableDecisions(prior).includes(row.id));
       const question = revisionTarget ? {
@@ -147,12 +157,13 @@ export function createApi(dependencies: Dependencies = live) {
         decisionId === question.requirementId && alternatives.some(({ sourceId }) =>
           prior.clarifications.some((answer) => answer.id === sourceId && answer.questionId === question.id &&
             answer.text.trim() === input.answer.trim())));
+      if (revisionTarget && isEquivalentCommitment(revisionTarget, prior.sources, source))
+        return { unchanged: true as const };
       if (adjudicated) return prior;
       const lastAnswer = prior.clarifications.at(-1);
       if (lastAnswer?.questionId === question.id && lastAnswer.text.trim() === input.answer.trim()) return prior;
       if (prior.clarifications.length >= MAX_CLARIFICATIONS) throw new AppError("clarification_limit", 422, "This session has reached its clarification limit. Export the brief before starting a new analysis.");
       const targetKey = prior.requirements.find(({ id }) => id === question.requirementId)!.key;
-      const source: Source = { id: `answer-${prior.clarifications.length + 1}`, kind: "clarification", questionId: question.id, text: input.answer };
       const messages = extractionMessages([...prior.sources, source], { prior: prior.requirements, targetKey, question: question.text });
       const provider = dependencies.provider();
       const output = await extractWithRetry(provider, messages, request.signal, { ...dependencies.timeouts, operation: "clarify" });

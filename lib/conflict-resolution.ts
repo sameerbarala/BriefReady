@@ -1,12 +1,9 @@
 import { deriveAnalysis, type AnalysisSnapshot } from "./analysis";
 import { sameCommitment } from "./commitment-answer";
 import { adjudicableCommitment, respectsBudgetCeiling, sourceConflict } from "./commitments";
+import { sameSpan } from "./commitment-evidence";
 import { combineEvidence, decisionTopic } from "./decisions";
-import { isSemanticallyRejected, type Conflict, type Evidence, type Requirement } from "./models";
-
-export function sameSpan(a: Evidence, b: Evidence) {
-  return a.sourceId === b.sourceId && a.start === b.start && a.end === b.end && a.quote === b.quote;
-}
+import { isSemanticallyRejected, type Conflict, type Requirement } from "./models";
 
 function alternatives(snapshot: AnalysisSnapshot, conflict: Conflict, row: Requirement) {
   if (!conflict.id.startsWith(sourceConflict) || conflict.requirementIds.length !== 1) return [];
@@ -64,7 +61,7 @@ export function resolveConflict(snapshot: AnalysisSnapshot, input: ReturnType<ty
     conflicts: snapshot.conflicts.filter(({ id }) => id !== conflict.id),
     resolved: [...snapshot.resolved.filter(({ requirementId }) => requirementId !== row.id), ...questions],
     resolutions: [...snapshot.resolutions ?? [], {
-      conflictId: conflict.id, decisionId: row.id, action: input.action, selected: selected.evidence,
+      conflictId: conflict.id, decisionId: row.id, action: input.action, selected: selected.evidence, ...(before && { previous: before.evidence[0] }),
       alternatives: conflict.evidence,
       reason: input.action === "reject" ? "Reviewer retained the prior commitment." : "Reviewer selected this source-backed commitment.",
     }],

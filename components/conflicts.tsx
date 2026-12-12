@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { commitmentEvidence, distinctExplanations, sameSpan } from "../lib/commitment-evidence";
 import { inspectDependencies } from "../lib/dependency-graph";
 import type { AnalysisResult, Evidence } from "../lib/models";
 import { SectionHead } from "./results";
@@ -24,11 +25,13 @@ export function Conflicts({ result, busy, onChoose, onEvidence, onAnswer }: {
       const choices = result.conflictChoices?.filter(({ conflictId }) => conflictId === conflict.id) ?? [];
       const impact = dependencies?.activities.filter(({ direct, indirect }) =>
         [...direct, ...indirect].some(({ requirementId }) => conflict.requirementIds.includes(requirementId))) ?? [];
+      const roleFor = (span: Evidence) => decisions.flatMap((row) => commitmentEvidence(row, result) ?? [])
+        .find((entry) => sameSpan(entry.span, span))?.role;
       return <article className="question conflict-review" key={conflict.id}>
         <h3>{decisions.map(({ description }) => description).join(" / ") || "Disputed commitment"}</h3>
-        <p>{conflict.explanation}</p>
-        {result.risks.filter(({ requirementIds }) => requirementIds.some((id) => conflict.requirementIds.includes(id)))
-          .map(({ title, explanation }) => <p key={title}>{explanation}</p>)}
+        {distinctExplanations([conflict.explanation, ...result.risks.filter(({ requirementIds }) =>
+          requirementIds.some((id) => conflict.requirementIds.includes(id))).map(({ explanation }) => explanation)])
+          .map((explanation) => <p key={explanation}>{explanation}</p>)}
         {impact.length > 0 && <p>Blocked activities · {impact.map(({ node }) => node.label).join(", ")}</p>}
         <ul>{conflict.evidence.map((span, alternative) => {
           const choice = choices.find((item) => item.alternative === alternative);
@@ -36,7 +39,7 @@ export function Conflicts({ result, busy, onChoose, onEvidence, onAnswer }: {
             conflict.priorCommitment ? "Accept proposed commitment" : "Select this commitment";
           return <li key={`${span.sourceId}-${span.start}-${span.end}`}>
             <button type="button" className="text-link history-quote" onClick={() => onEvidence(conflict.evidence, span)}>
-              {choice?.action === "reject" ? "Current commitment" : span.sourceId === "request" ? "Original request" : "Client answer"} · “{span.quote}”
+              {roleFor(span) ?? "Unresolved alternative"} · {span.sourceId === "request" ? "Original request" : "Client answer"} · “{span.quote}”
             </button>
             {choice && <button type="button" className="button button-outline button-small" disabled={busy}
               aria-pressed={selected === choice} onClick={() => setSelection({ revisionId: result.revisionId, choice })}>{label}</button>}
@@ -67,7 +70,12 @@ export function Conflicts({ result, busy, onChoose, onEvidence, onAnswer }: {
       </button>
     </form>}
     {!!result.resolutions?.length && <details><summary>Recorded outcomes</summary>
-      <ul>{result.resolutions.map((outcome, index) => <li key={index}>{outcome.reason} “{outcome.selected.quote}”</li>)}</ul>
+      <ul>{result.resolutions.map((outcome, index) => <li key={index}>
+        {outcome.reason} “{outcome.selected.quote}”
+        {outcome.action === "reject" && outcome.alternatives.filter((span) => !sameSpan(span, outcome.selected)).map((span) =>
+          <button key={`${span.sourceId}-${span.start}`} className="text-link history-quote" type="button"
+            onClick={() => onEvidence(outcome.alternatives, span)}>Rejected proposal · “{span.quote}”</button>)}
+      </li>)}</ul>
     </details>}
   </>;
 }

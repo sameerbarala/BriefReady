@@ -21,7 +21,9 @@ export const clarificationInputSchema = z.object({
   state: z.string().min(1).max(320_000),
   questionId: z.string().min(1).max(100),
   answer: meaningfulText(MAX_ANSWER),
-}).strict();
+  projectId: z.uuid().optional(),
+  revisionId: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+}).strict().refine(({ projectId, revisionId }) => Boolean(projectId) === Boolean(revisionId));
 export const conflictActionSchema = z.strictObject({
   state: z.string().min(1).max(320_000),
   projectId: z.uuid(),
@@ -119,7 +121,7 @@ export const conflictSchema = z.object({
 });
 export const resolutionSchema = z.strictObject({
   conflictId: z.string(), decisionId: z.string(), action: z.enum(["accept", "reject"]),
-  selected: evidenceSchema, alternatives: z.array(evidenceSchema), reason: z.string(),
+  selected: evidenceSchema, previous: evidenceSchema.optional(), alternatives: z.array(evidenceSchema), reason: z.string(),
 });
 export const conflictChoiceSchema = z.strictObject({
   conflictId: z.string(), decisionId: z.string(), alternative: z.number().int().nonnegative(),

@@ -2,7 +2,7 @@ import { analysisSchema, type AnalysisResult } from "./models";
 
 export async function submitAnalysis(
   endpoint: "analyse" | "clarify", body: object, signal: AbortSignal,
-): Promise<AnalysisResult> {
+): Promise<AnalysisResult | { unchangedCommitment: true }> {
   const response = await fetch(`/api/${endpoint}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -17,6 +17,7 @@ export async function submitAnalysis(
       : "The service could not complete this request. Try again.";
     throw new Error(message || fallback);
   }
+  if (endpoint === "clarify" && data?.unchangedCommitment === true) return { unchangedCommitment: true };
   const result = analysisSchema.safeParse(data);
   if (!result.success) throw new Error("The workspace received an incomplete result. Try again.");
   const { dependencies, requirements } = result.data;

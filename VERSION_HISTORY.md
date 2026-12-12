@@ -31,3 +31,11 @@ Use Node.js 22 and run `npm run lint`, `npm run typecheck`, `npm test`, `npm run
 ## Known limits
 
 The deterministic selector covers exact, independently understood single-decision budget and milestone disputes. Unsupported or ambiguous alternatives, competing scope statements and multi-decision conflicts still require clarification. Session storage is optional and browser-specific. History JSON is a read-only export with no import or restore command. Historical semantic and dependency benchmarks retain their original published measurements.
+
+## Commitment presentation and repeat handling
+
+Requirements, Evidence audit, Questions, Conflicts and History use active evidence, open conflicts and adjudication records to label commitments. The current amount or date appears with its source. Historical sections keep superseded approvals, rejected proposals and unselected original alternatives accessible at their original offsets. The generated brief distinguishes an approved commitment from a pending proposal. Confirmation records cite the selected source and retain the prior approval when one existed.
+
+A repeat of the same single amount or calendar date for an unambiguous signed subject returns an unchanged response. The comparison includes currency and parses supported bare amounts in the context of the approved currency. It does not treat a new ceiling, estimate, allocation or conditional offer as equivalent. The unchanged response does not issue a fresh token, record an unresolved answer, create a version or derive a new graph. Distinct proposals and ambiguous wording continue through clarification. Only genuinely new source evidence can bring an old value back into a pending dispute.
+
+Budget qualifier claims are checked against their enclosing source clause. Comparisons track the financial qualifier independently of proposal and approval status. Existing frozen snapshots retain the content originally recorded. Signed tokens remain stateless, so an older valid token can still reproduce an independent branch.
