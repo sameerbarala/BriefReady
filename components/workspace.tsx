@@ -5,7 +5,7 @@ import { ArrowRight, Clipboard, Copy, Download, FileText, ListChecks, LoaderCirc
 import { downloadBrief, submitAnalysis } from "../lib/client";
 import { MAX_REQUEST, type AnalysisResult, type Evidence } from "../lib/models";
 import { samples } from "../lib/samples";
-import { Checklist, Questions, Readiness, Requirements, Risks, SectionHead } from "./results";
+import { Checklist, Questions, Readiness, Requirements, Risks, SectionHead, SemanticAudit } from "./results";
 import { SourcePane } from "./source-pane";
 
 const views = [
@@ -13,6 +13,7 @@ const views = [
   { id: "risks", label: "Scope risks", icon: TriangleAlert },
   { id: "checklist", label: "Checklist", icon: ListChecks },
   { id: "questions", label: "Questions", icon: MessageSquareText },
+  { id: "audit", label: "Evidence audit", icon: ShieldCheck },
   { id: "brief", label: "Edit brief", icon: FileText },
 ] as const;
 
@@ -183,6 +184,7 @@ export function Workspace({ provider }: { provider: string | null }) {
           setSourceId(spans.find(({ sourceId }) => sourceId === answerSource)?.sourceId ?? spans[0]?.sourceId ?? "request");
         }
         setNotice(repeated ? "That answer is already recorded. Add more detail to clarify this decision." : outcome === "conflict" ? "Answer recorded. Review the potential contradiction under Requirements." :
+          outcome === "review" ? "Answer recorded. Review the updated claim in Evidence audit." :
           outcome === "open" ? "Answer recorded. This decision still needs clarification." :
             editing !== null ? "Decision resolved. Review the updated generated draft alongside your edits." :
               "Decision resolved. Readiness and the generated draft have been updated.");
@@ -234,13 +236,13 @@ export function Workspace({ provider }: { provider: string | null }) {
         <p>Load a sample into the editor and change any detail before running analysis.</p>
         <div className="sample-list">{samples.map((sample) => <button type="button" className="sample" key={sample.name} disabled={!!pending}
           onClick={() => { setRequest(sample.request); setFailure(null); requestField.current?.focus(); }}>{sample.name}<ArrowRight size={15} /></button>)}</div>
-        <p className="intake-privacy"><ShieldCheck size={17} /><span>{provider ? `Live analysis sends requests and answers to ${provider}.` : "Live analysis requires a configured AI provider."} Remove confidential details you don’t need.</span></p>
+        <p className="intake-privacy"><ShieldCheck size={17} /><span>{provider ? `Extraction and semantic verification may send requests and answers to ${provider}.` : "Live analysis requires a configured AI provider."} Remove confidential details you don’t need.</span></p>
       </aside>
     </div>
     {(pending || failure || notice) && <div className="workspace-feedback" ref={feedback} tabIndex={-1}>
       {pending && <div className="feedback" role="status"><LoaderCircle size={18} className="spin" /><span><strong>{pending === "analyse" ? "Analysing the request" : "Applying the client answer"}</strong>
-        <small>{pending === "analyse" ? "Analysis extracts requirements, checks source quotes and prepares a working brief." :
-          "The answer is checked against the original request before the analysis updates."}</small></span>
+        <small>{pending === "analyse" ? "Analysis extracts requirements, checks source quotes, verifies their meaning and prepares a working brief." :
+          "The answer and its supporting evidence are checked before the analysis updates."}</small></span>
         <button className="text-link" type="button" onClick={() => controller.current?.abort()}>Cancel</button></div>}
       {failure && <div className="feedback error" role="alert"><TriangleAlert size={18} /><span>{failure.text}</span>{failure.operation && <button className="text-link" type="button" onClick={() => void run(failure.operation!)}>Retry</button>}</div>}
       {notice && <div className="feedback success" role="status"><span>{notice}</span></div>}
@@ -262,6 +264,7 @@ export function Workspace({ provider }: { provider: string | null }) {
           </div>
           <div className="result-content" id="analysis-view" role="tabpanel" tabIndex={0} aria-labelledby={`tab-${view}`}>
             {view === "requirements" && <Requirements result={result} onEvidence={showEvidence} decisionJump={decisionJump} />}
+            {view === "audit" && <SemanticAudit result={result} onEvidence={showEvidence} onDecision={reviewDecision} />}
             {view === "risks" && <Risks result={result} onDecision={reviewDecision} />}
             {view === "checklist" && <Checklist result={result} done={done} onEvidence={showEvidence}
               onToggle={(id) => setDone((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id])}
@@ -274,7 +277,7 @@ export function Workspace({ provider }: { provider: string | null }) {
             {view === "brief" && <>
               <SectionHead title="Editable project brief" description="Review the generated draft and make it your own."
                 actions={<button type="button" className="button button-outline button-small" onClick={() => void copy(brief, "Brief")}><Copy size={15} /> Copy brief</button>} />
-              <div className="editor-status"><span>{editing === null ? "Generated draft" : "Your edited draft"}</span>
+              <div className="editor-status"><span>{editing === null ? "Generated draft" : "Your edited draft · Manual changes require review"}</span>
                 {editing !== null && <button type="button" className="text-link" onClick={adoptDraft}><RotateCcw size={14} /> Reset to generated draft</button>}</div>
               {editing !== null && draftAtEdit !== result.brief.markdown && <details className="generated-preview"><summary>Updated draft available · compare changes</summary><pre>{result.brief.markdown}</pre></details>}
               <div className="brief-mode" role="group" aria-label="Brief view">

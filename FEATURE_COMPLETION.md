@@ -24,7 +24,7 @@ The original proposal was reviewed privately. The comparison covers the original
 
 ## Proposed Round 3 work
 
-1. Add a separate semantic evidence audit with sentence-level support verdicts and an evaluation set of subtle entailment failures.
+1. The Round 3 checkout includes a separate semantic evidence audit with claim-level verdicts, source navigation and a labelled provider evaluation. [Audit evidence and limitations](SEMANTIC_AUDITOR.md)
 2. Extend scope-risk rules to track dependencies across decisions and show why one unresolved decision blocks another.
 3. Add explicit conflict adjudication and versioned brief snapshots with a side-by-side change view.
 

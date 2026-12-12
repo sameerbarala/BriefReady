@@ -150,12 +150,24 @@ const featureProfiles = [
   ] },
 ] satisfies { feature: RegExp; gaps: (Gap & { supplied: RegExp })[] }[];
 
+function hasConfirmedFeature(rows: Requirement[], feature: RegExp) {
+  return rows.some((row) => row.status === "confirmed" && row.intent === "required" &&
+    ["scope", "deliverables", "features"].includes(row.category) &&
+    row.evidence.some(({ quote }) => feature.test(quote) &&
+      !/\b(?:about|article|blog|newsletter|guide|training)\b/i.test(quote)));
+}
+
+export function reconcileAuditedFeatureGaps(before: Requirement[], after: Requirement[]) {
+  const orphaned = featureProfiles
+    .filter(({ feature }) => hasConfirmedFeature(before, feature) && !hasConfirmedFeature(after, feature))
+    .flatMap(({ gaps }) => gaps.map(({ key }) => `coverage-${key}`));
+  return after.filter(({ key, status }) => status !== "missing" ||
+    !orphaned.some((prefix) => key === prefix || (key.startsWith(`${prefix}-`) && /^\d+$/.test(key.slice(prefix.length + 1)))));
+}
+
 function uncoveredFeatureGaps(rows: Requirement[], sourceClauses: Clause[]) {
   return featureProfiles.flatMap(({ feature, gaps }) => {
-    if (!rows.some((row) => row.status === "confirmed" && row.intent === "required" &&
-        ["scope", "deliverables", "features"].includes(row.category) &&
-        row.evidence.some(({ quote }) => feature.test(quote) &&
-          !/\b(?:about|article|blog|newsletter|guide|training)\b/i.test(quote))) ||
+    if (!hasConfirmedFeature(rows, feature) ||
         rows.some((row) => row.intent === "excluded" && row.evidence.some(({ quote }) => feature.test(quote)))) return [];
     return gaps.filter((gap) => !sourceClauses.some(({ text }) =>
       feature.test(text) && gap.supplied.test(text) && !exclusion.test(text) && !openScope.test(text)) &&

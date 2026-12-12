@@ -95,7 +95,9 @@ describe("Groq configuration and production routes", () => {
     vi.stubEnv("BRIEFREADY_STATE_SECRET", undefined);
     const fetchMock = vi.fn<typeof fetch>()
       .mockImplementationOnce(async () => upstream(websiteExtraction))
-      .mockImplementationOnce(async () => upstream(launchExtraction));
+      .mockImplementationOnce(async () => upstream({ decisions: [] }))
+      .mockImplementationOnce(async () => upstream(launchExtraction))
+      .mockImplementationOnce(async () => upstream({ decisions: [] }));
     vi.stubGlobal("fetch", fetchMock);
 
     const result = analysisSchema.parse(await (await analyse(analyseRequest())).json());
@@ -124,11 +126,13 @@ describe("Groq configuration and production routes", () => {
     expect(updated.sources[0].text).toBe(demoRequest);
     expect(updated.clarifications[0]).toMatchObject({ outcome: "resolved", text: launchAnswer });
     expect(updated.requirements.find((row) => row.key === "deadline-date")?.evidence[0].sourceId).toBe("answer-1");
-    expect(payload(fetchMock.mock.calls[1]).max_completion_tokens).toBe(2000);
-    const context = JSON.parse(payload(fetchMock.mock.calls[1]).messages[1].content);
+    expect(payload(fetchMock.mock.calls[2]).max_completion_tokens).toBe(2000);
+    expect([1, 3].map((index) => payload(fetchMock.mock.calls[index]).response_format.json_schema.name))
+      .toEqual(["briefready_semantic_audit", "briefready_semantic_audit"]);
+    const context = JSON.parse(payload(fetchMock.mock.calls[2]).messages[1].content);
     expect(context.sources).toEqual([{ id: "request", text: demoRequest }, { id: "answer-1", text: launchAnswer }]);
     expect(context.clarificationContext.prior[0].evidence[0]).toEqual({ sourceId: "request", quote: "five-page website", occurrence: null });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
     for (const [url, options] of fetchMock.mock.calls) {
       expect(url).toBe(groqEndpoint);
       expect(options?.headers).toMatchObject({ Authorization: "Bearer groq-test-key" });
@@ -140,7 +144,8 @@ describe("Groq configuration and production routes", () => {
     const response = await injectedApi(fetchMock).analyse(request({ request: demoRequest.padEnd(MAX_REQUEST, " ") }));
     expect(response.status).toBe(200);
     expect(payload(fetchMock.mock.calls[0]).max_completion_tokens).toBe(4600);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(payload(fetchMock.mock.calls[1]).max_completion_tokens).toBe(4500);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -183,11 +188,12 @@ describe("Groq failure handling", () => {
   it("recovers when Groq rejects strict output and the alternate response validates", async () => {
     const fetchMock = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(Response.json({ error: { code: "json_validate_failed" } }, { status: 400 }))
-      .mockResolvedValueOnce(upstream(websiteExtraction));
+      .mockResolvedValueOnce(upstream(websiteExtraction))
+      .mockResolvedValueOnce(upstream({ decisions: [] }));
     const response = await injectedApi(fetchMock).analyse(analyseRequest());
     expect(response.status).toBe(200);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(fetchMock.mock.calls.map((call) => payload(call).response_format.json_schema.strict)).toEqual([true, false]);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock.mock.calls.map((call) => payload(call).response_format.json_schema.strict)).toEqual([true, false, true]);
   });
 
   it("retries invalid Groq output once and still applies the original Zod validation", async () => {

@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { ArrowUpRight, Check, CircleHelp, Copy, FileCheck2, Quote, TriangleAlert } from "lucide-react";
 import { plainDescription } from "../lib/decisions";
-import { categoryLabel, MAX_ANSWER, type AnalysisResult, type Evidence, type Requirement } from "../lib/models";
+import { auditVerdictSchema, categoryLabel, isSemanticallyRejected, MAX_ANSWER, type AnalysisResult, type Evidence, type Requirement } from "../lib/models";
 
 export function Status({ status }: { status: Requirement["status"] }) {
   const Icon = { confirmed: Check, unclear: CircleHelp, missing: TriangleAlert }[status];
@@ -45,6 +45,48 @@ export function Quotes({ spans, onEvidence }: { spans: Evidence[]; onEvidence: S
     </button>)}</div>;
 }
 
+const auditLabels = {
+  supported: "Supported", partial: "Partially supported", unsupported: "Unsupported", not_verified: "Not verified",
+} satisfies Record<NonNullable<Requirement["semanticAudit"]>["verdict"], string>;
+
+export function SemanticAudit({ result, onEvidence, onDecision }: {
+  result: AnalysisResult; onEvidence: ShowEvidence; onDecision: (id: string) => void;
+}) {
+  const [filter, setFilter] = useState<keyof typeof auditLabels | "all">("all");
+  const grounded = result.requirements.filter(({ evidence }) => evidence.length);
+  const verdictFor = (row: Requirement) => row.semanticAudit?.verdict ?? "not_verified";
+  const rows = grounded.filter((row) => filter === "all" || verdictFor(row) === filter);
+  return <>
+    <SectionHead title="Semantic evidence audit" description="Review whether each claim follows from its source." />
+    <div className="requirement-filters" role="group" aria-label="Filter by semantic verdict">
+      <button className="filter-button" type="button" aria-pressed={filter === "all"} onClick={() => setFilter("all")}>
+        Grounded claims <span>{grounded.length}</span>
+      </button>
+      {auditVerdictSchema.options.map((verdict) => <button key={verdict} className="filter-button" type="button"
+        aria-pressed={filter === verdict} onClick={() => setFilter(verdict)}>
+        {auditLabels[verdict]} <span>{grounded.filter((row) => verdictFor(row) === verdict).length}</span>
+      </button>)}
+    </div>
+    {rows.length ? <div className="rows">{rows.map((row) => {
+      const audit = row.semanticAudit;
+      const evidence = audit?.availability === "completed" && audit.evidenceIndices?.length
+        ? audit.evidenceIndices.flatMap((index) => row.evidence[index] ? [row.evidence[index]] : [])
+        : row.evidence;
+      const correction = audit?.suggestedEvidenceIndex === undefined ? undefined : row.evidence[audit.suggestedEvidenceIndex];
+      return <article className="decision" key={row.id}>
+        <h3>{plainDescription(row)}</h3>
+        <p><strong>{auditLabels[verdictFor(row)]}</strong>{(audit?.needsReview ?? true) && " · Human review required"}</p>
+        {audit && !["none", "unavailable"].includes(audit.issue) && <p>Issue · {audit.issue.replaceAll("_", " ")}</p>}
+        <p>{audit?.explanation ?? "This analysis has no semantic verdict for this claim."}</p>
+        {audit?.availability === "unavailable" && isSemanticallyRejected(audit) && <p>The latest verification was unavailable.</p>}
+        {correction && <p><strong>Suggested source wording</strong> · {correction.quote}</p>}
+        <Quotes spans={evidence} onEvidence={onEvidence} />
+        <button className="text-link" type="button" onClick={() => onDecision(row.id)}>Review requirement <ArrowUpRight size={14} /></button>
+      </article>;
+    })}</div> : <p className="empty-line">No claims in this view.</p>}
+  </>;
+}
+
 export function Requirements({ result, onEvidence, decisionJump }: {
   result: AnalysisResult; onEvidence: ShowEvidence; decisionJump: string | null;
 }) {
@@ -70,6 +112,7 @@ export function Requirements({ result, onEvidence, decisionJump }: {
         <div className="group-heading"><Status status={status} /><span>{rows.length}</span></div>
         {rows.length ? rows.map((row) => <article className={`decision${row.id === decisionJump ? " decision-selected" : ""}`} key={row.id} id={row.id} tabIndex={-1}>
           <div className="decision-meta"><h3>{plainDescription(row)}</h3><p className="decision-category">{categoryLabel[row.category]}{row.intent === "excluded" && " · Exclusion"}{row.intent === "optional" && " · Optional"}{row.intent === "future" && " · Future"}</p></div>
+          {!!row.evidence.length && <p>Semantic audit · {auditLabels[row.semanticAudit?.verdict ?? "not_verified"]}</p>}
           {row.status !== "confirmed" && row.explanation && <p>{row.explanation}</p>}
           {row.reviewReason && <p className="review-note"><TriangleAlert size={15} /> {row.reviewReason}</p>}
           <Quotes spans={row.evidence} onEvidence={onEvidence} />
@@ -95,8 +138,8 @@ export function Checklist({ result, done, onToggle, onEvidence, onCopy }: {
   const completed = result.deliverables.filter(({ id }) => done.includes(id)).length;
   const exclusions = result.requirements.filter(({ status, intent, category }) => status === "confirmed" &&
     (intent === "excluded" || category === "constraints"));
-  const candidates = result.requirements.filter(({ category, status, intent }) =>
-    status !== "confirmed" && ["scope", "deliverables", "features", "integrations"].includes(category) && intent !== "excluded");
+  const candidates = result.requirements.filter(({ category, status, intent, semanticAudit }) =>
+    status !== "confirmed" && !isSemanticallyRejected(semanticAudit) && ["scope", "deliverables", "features", "integrations"].includes(category) && intent !== "excluded");
   return <>
     <SectionHead title="Deliverables checklist" description="Track the confirmed work and identify items that still need agreement."
       actions={<button className="button button-outline button-small" type="button" disabled={!result.deliverables.length} onClick={onCopy}><Copy size={15} /> Copy checklist</button>} />
@@ -106,6 +149,8 @@ export function Checklist({ result, done, onToggle, onEvidence, onCopy }: {
     </div>}
     <div className="rows">{result.deliverables.length ? result.deliverables.map((item) => <article className="decision" key={item.id}>
       <label className={`check-row ${done.includes(item.id) ? "checked" : ""}`}><input type="checkbox" checked={done.includes(item.id)} onChange={() => onToggle(item.id)} />{item.description}</label>
+      {result.requirements.find(({ id }) => id === item.requirementId)?.semanticAudit?.verdict === "not_verified" &&
+        <p>Semantic verification unavailable · Review the source</p>}
       <Quotes spans={item.evidence} onEvidence={onEvidence} />
     </article>) : <p className="empty-line">No deliverables have been confirmed yet.</p>}</div>
     {!!candidates.length && <div className="potential"><h3>Scope decisions to confirm</h3><ul>{candidates.map((row) => <li key={row.id}>{row.description}</li>)}</ul></div>}
@@ -125,7 +170,7 @@ export function Questions({ result, answerKey, onAnswer, onSelect, onSubmit, ans
       actions={<button className="button button-outline button-small" type="button" disabled={!result.questions.some(({ status }) => status === "open")} onClick={() => onCopy()}><Copy size={15} /> Copy open questions</button>} />
     {!!result.clarifications.length && <div className="potential recorded-answers">
       <h3>Recorded client answers</h3><ol>{result.clarifications.map((entry) => <li key={entry.id}>
-        <strong>{entry.question}</strong><p>{entry.text}</p><span className="priority">{entry.outcome === "conflict" ? "Needs conflict review" : entry.outcome === "open" ? "Still open" : "Resolved"}</span>
+        <strong>{entry.question}</strong><p>{entry.text}</p><span className="priority">{entry.outcome === "conflict" ? "Needs conflict review" : entry.outcome === "open" ? "Still open" : entry.outcome === "review" ? "Needs evidence review" : "Resolved"}</span>
       </li>)}</ol>
     </div>}
     <div className="rows">{result.questions.length ? result.questions.map((question) => {

@@ -57,10 +57,29 @@ export const extractionSchema = z.object({
   conflicts: z.array(conflictProposal).max(8),
 });
 export const evidenceSchema = proposedEvidenceSchema.extend({ start: z.number().int(), end: z.number().int() });
+export const auditVerdictSchema = z.enum(["supported", "partial", "unsupported", "not_verified"]);
+export const auditIssueSchema = z.enum([
+  "none", "assumption", "quantity", "budget", "currency", "date", "threshold", "condition",
+  "qualifier", "negation", "optional_scope", "future_scope", "hypothetical", "ownership",
+  "permission", "scope", "conflict", "superseded", "preference", "misleading_quote",
+  "unrelated_evidence", "insufficient_evidence", "invalid_evidence", "unavailable",
+]);
+export const semanticAuditSchema = z.strictObject({
+  verdict: auditVerdictSchema,
+  issue: auditIssueSchema,
+  explanation: z.string().trim().min(1).max(300),
+  availability: z.enum(["completed", "unavailable", "deterministic"]),
+  needsReview: z.boolean(),
+  suggestedEvidenceIndex: z.number().int().min(0).optional(),
+  evidenceIndices: z.array(z.number().int().min(0)).max(8).optional(),
+});
+export const isSemanticallyRejected = (audit?: z.infer<typeof semanticAuditSchema>) =>
+  audit?.verdict === "unsupported" || audit?.verdict === "partial" || audit?.issue === "invalid_evidence";
 export const requirementSchema = proposedDecisionSchema.omit({ evidence: true }).extend({
   id: z.string(),
   evidence: z.array(evidenceSchema),
   reviewReason: z.string().nullable(),
+  semanticAudit: semanticAuditSchema.optional(),
   commitmentDisplay: z.string().max(100).optional(),
   currentEvidenceCount: z.number().int().positive().max(4).optional(),
 });
@@ -81,7 +100,7 @@ export const readinessSchema = z.object({
 });
 export const briefSchema = z.object({ title: z.string(), markdown: z.string() });
 export const clarificationSchema = sourceSchema.extend({
-  kind: z.literal("clarification"), questionId: z.string(), question: z.string(), outcome: z.enum(["resolved", "open", "conflict"]),
+  kind: z.literal("clarification"), questionId: z.string(), question: z.string(), outcome: z.enum(["resolved", "open", "conflict", "review"]),
 });
 export const conflictSchema = z.object({
   id: z.string(), requirementIds: z.array(z.string()), explanation: z.string(), evidence: z.array(evidenceSchema),

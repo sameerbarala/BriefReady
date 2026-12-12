@@ -31,6 +31,7 @@ it.each([
   ["final budget is 60000", "₹60,000"], ["final project budget is 60000", "₹60,000"],
   ["The approved budget is ₹60,000.", "₹60,000"], ["₹60,000, not ₹85,000.", "₹60,000"],
   ["INR 60000.00", "INR 60000.00"], ["85,000", "₹85,000"], ["₹85k", "₹85,000"],
+  ["Use ₹60,000 as the total budget. This replaces the ₹85,000 budget.", "₹60,000"],
   ["The final approved project budget is ₹60,000. This replaces the earlier budget of ₹85,000.", "₹60,000"],
 ])("uses the active value in %s", (text, value) => {
   const initial = start();

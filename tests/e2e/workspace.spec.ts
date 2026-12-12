@@ -1,15 +1,17 @@
 import { expect, test, type Page } from "@playwright/test";
 import { createApi } from "../../lib/server/api";
+import type { AuditMessages } from "../../lib/server/semantic-audit";
 import { AppError } from "../../lib/server/errors";
 import { shopAnswers, shopDeadline, shopExtraction, shopRequest } from "../clarification-fixtures";
 import { demoRequest, extraction, launchAnswer, launchExtraction, websiteExtraction } from "../fixtures";
 
-async function fixtureProvider(page: Page, failFirst = false, initial = websiteExtraction, clarification = launchExtraction) {
+async function fixtureProvider(page: Page, failFirst = false, initial = websiteExtraction, clarification = launchExtraction,
+  audit?: (messages: AuditMessages, signal: AbortSignal) => Promise<unknown>) {
   let calls = 0;
   const api = createApi({
     secret: () => "playwright-test-secret",
     guard: () => {},
-    provider: () => ({ extract: async (messages) => {
+    provider: () => ({ audit, extract: async (messages) => {
       calls += 1;
       if (failFirst && calls === 1) throw new AppError("provider_failure", 502, "The analysis provider is temporarily unavailable.");
       return JSON.parse(messages[1].content).clarificationContext ? clarification : initial;
@@ -185,4 +187,61 @@ test("resolves the budget and deadline separately without losing the edited draf
   await page.getByRole("button", { name: "Reset to generated draft" }).click();
   await expect(editor).toHaveValue(/₹60,000[\s\S]*28 February 2027/);
   await expect(editor).not.toHaveValue(/₹85,000|15 February 2027/);
+});
+
+test("reviews audited scope and updates it after a client answer", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await fixtureProvider(page, false, websiteExtraction, launchExtraction, async (messages) => {
+    const { decisions } = JSON.parse(messages[1].content) as { decisions: { id: string }[] };
+    return { decisions: decisions.map(({ id }) => id === "decision-contact-form"
+      ? { id, verdict: "unsupported", issue: "unrelated_evidence", explanation: "This candidate requires manual review.", evidence: [0] }
+      : { id, verdict: "supported", issue: "none", explanation: "The source supports the claim.", evidence: [0] }) };
+  });
+  await analyse(page);
+  await page.getByRole("tab", { name: "Evidence audit" }).click();
+  await page.getByRole("button", { name: /^Unsupported 1$/ }).click();
+  await expect(page.getByText("This candidate requires manual review.", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /contact form.*Original request/ }).click();
+  await expect(page.locator("#source-pane mark")).toHaveText("a contact form");
+  await page.getByRole("button", { name: "Review requirement" }).click();
+  await expect(page.locator("#decision-contact-form")).toBeFocused();
+  await page.getByRole("tab", { name: "Checklist" }).click();
+  await expect(page.getByRole("checkbox", { name: /contact form/i })).toHaveCount(0);
+  const pageCount = page.getByRole("checkbox", { name: "five-page website" });
+  await pageCount.check();
+  await page.getByRole("tab", { name: "Edit brief" }).click();
+  const editor = page.getByRole("textbox", { name: "Brief Markdown" });
+  const generated = await editor.inputValue();
+  expect(generated).toContain("Extraction needs review");
+  expect(generated).not.toContain("a contact form");
+  await page.getByRole("button", { name: "Copy brief" }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(generated);
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download Markdown" }).click();
+  expect((await download).suggestedFilename()).toBe("briefready-project-brief.md");
+  await editor.fill("# Manual scope notes");
+  await page.getByRole("tab", { name: "Questions" }).click();
+  const deadline = page.locator("article.question").filter({ hasText: "What date should the website launch?" });
+  await deadline.getByRole("button", { name: "Add client answer" }).click();
+  await page.getByLabel("Client answer", { exact: true }).fill(launchAnswer);
+  await page.getByRole("button", { name: "Update brief" }).click();
+  await expect(page.getByText(/Decision resolved/)).toBeVisible();
+  await page.getByRole("tab", { name: "Evidence audit" }).click();
+  await expect(page.getByRole("button", { name: /launch on 15 January 2027.*Client answer 1/ })).toBeVisible();
+  await page.getByRole("tab", { name: "Checklist" }).click();
+  await expect(pageCount).toBeChecked();
+  await page.getByRole("tab", { name: "Edit brief" }).click();
+  await expect(editor).toHaveValue("# Manual scope notes");
+});
+
+test("keeps the workspace usable when semantic verification fails", async ({ page }) => {
+  await fixtureProvider(page, false, websiteExtraction, launchExtraction, async () => {
+    throw new AppError("provider_timeout", 504, "Synthetic provider timeout");
+  });
+  await analyse(page);
+  await page.getByRole("tab", { name: "Evidence audit" }).click();
+  await page.getByRole("button", { name: /^Not verified / }).click();
+  await expect(page.getByText("Semantic verification was unavailable. Review the original source.").first()).toBeVisible();
+  await page.getByRole("tab", { name: "Edit brief" }).click();
+  await expect(page.getByLabel("Brief Markdown")).toHaveValue(/could not be semantically verified/i);
 });

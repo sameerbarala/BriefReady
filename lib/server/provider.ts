@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { extractionSchema, type Extraction } from "../models";
+import { auditResponseSchema, type AuditMessages } from "./semantic-audit";
 import { AppError } from "./errors";
 import { requireProviderConfig, type ProviderEnvironment } from "./provider-config";
 import type { extractionMessages } from "./prompt";
@@ -7,6 +8,7 @@ import type { extractionMessages } from "./prompt";
 type Messages = ReturnType<typeof extractionMessages>;
 type Operation = "analyse" | "clarify";
 export interface ModelProvider {
+  audit?(messages: AuditMessages, signal: AbortSignal): Promise<unknown>;
   extract(messages: Messages, signal: AbortSignal, operation?: Operation, bestEffort?: boolean): Promise<Extraction>;
 }
 
@@ -23,20 +25,18 @@ class InvalidModelResponse extends AppError {
   }
 }
 const tokenLimit = () => new AppError("provider_token_limit", 422, "This analysis exceeded the provider’s token limit. Shorten the request or start a focused brief.");
-const wireSchema = z.toJSONSchema(extractionSchema);
-const { $schema: schemaDialect, ...structuredSchema } = wireSchema;
-void schemaDialect;
-
-// Keep Groq's strict grammar to the documented structural subset. The original
-// Zod schema below still enforces bounds, lengths and the decision-key pattern.
-const groqWireSchema = z.toJSONSchema(extractionSchema, {
-  override: ({ jsonSchema }) => {
-    for (const keyword of ["pattern", "minLength", "maxLength", "minimum", "maximum", "minItems", "maxItems"]) {
-      delete jsonSchema[keyword];
-    }
-  },
-});
-delete groqWireSchema.$schema;
+function wireSchema(schema: z.ZodType, groq: boolean) {
+  const result = z.toJSONSchema(schema, {
+    override: ({ jsonSchema }) => {
+      if (!groq) return;
+      for (const keyword of ["pattern", "minLength", "maxLength", "minimum", "maximum", "minItems", "maxItems"]) {
+        delete jsonSchema[keyword];
+      }
+    },
+  });
+  delete result.$schema;
+  return result;
+}
 
 const upstreamError = z.object({
   error: z.object({ code: z.string().nullish(), message: z.string().optional() }),
@@ -76,49 +76,59 @@ type AdapterConfig = {
 
 function chatCompletionsProvider(config: AdapterConfig, request: typeof fetch): ModelProvider {
   const { endpoint, key, model, groq = false } = config;
+  const extractionWire = wireSchema(extractionSchema, groq);
+  const auditWire = wireSchema(auditResponseSchema, groq);
+  async function complete<T>(messages: Messages | AuditMessages, signal: AbortSignal, schema: z.ZodType<T>,
+    wire: ReturnType<typeof wireSchema>, name: string, budget: number, bestEffort = false) {
+    const providerOptions = groq
+      ? {
+        max_completion_tokens: budget,
+        ...(/^openai\/gpt-oss-(?:20b|120b)$/.test(model) && { reasoning_effort: "low", include_reasoning: false }),
+      }
+      : { store: false, max_completion_tokens: budget };
+
+    let response: Response;
+    try {
+      response = await request(endpoint, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model, messages, ...providerOptions,
+          response_format: { type: "json_schema", json_schema: {
+            name, strict: !(groq && bestEffort), schema: wire,
+          } },
+        }),
+        signal, cache: "no-store",
+      });
+    } catch {
+      if (signal.aborted) throw new AppError("provider_timeout", 504, "Analysis timed out or was interrupted. Retry your request.", true);
+      throw new AppError("provider_network", 502, "BriefReady could not reach the analysis provider. Try again.", true);
+    }
+
+    if (!response.ok) throw await rejection(response, groq);
+
+    try {
+      const { choices } = envelope.parse(await response.json());
+      const { finish_reason: finishReason, message: { content, refusal } } = choices[0];
+      if (refusal || finishReason === "content_filter") {
+        throw new AppError("provider_refusal", 422, "The provider could not analyse this request. Review what you submitted and try again.");
+      }
+      if (finishReason === "length") throw tokenLimit();
+      if (!content || content.length > 100_000) throw new InvalidModelResponse();
+      return schema.parse(JSON.parse(content));
+    } catch (error) {
+      if (signal.aborted) throw new AppError("provider_timeout", 504, "Analysis timed out or was interrupted. Retry your request.", true);
+      if (error instanceof AppError) throw error;
+      throw new InvalidModelResponse();
+    }
+  }
   return {
-    async extract(messages, signal, operation = "analyse", bestEffort = false) {
-      const budget = operation === "clarify" ? 2000 : messages[1].content.length <= 2500 ? 3000 : 4600;
-      const providerOptions = groq
-        ? {
-          max_completion_tokens: budget,
-          ...(/^openai\/gpt-oss-(?:20b|120b)$/.test(model) && { reasoning_effort: "low", include_reasoning: false }),
-        }
-        : { store: false, max_completion_tokens: 8500 };
-
-      let response: Response;
-      try {
-        response = await request(endpoint, {
-          method: "POST",
-          headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-          body: JSON.stringify({
-            model, messages, ...providerOptions,
-            response_format: { type: "json_schema", json_schema: {
-              name: "briefready_extraction", strict: !(groq && bestEffort), schema: groq ? groqWireSchema : structuredSchema,
-            } },
-          }),
-          signal, cache: "no-store",
-        });
-      } catch {
-        if (signal.aborted) throw new AppError("provider_timeout", 504, "Analysis timed out or was interrupted. Retry your request.", true);
-        throw new AppError("provider_network", 502, "BriefReady could not reach the analysis provider. Try again.", true);
-      }
-
-      if (!response.ok) throw await rejection(response, groq);
-
-      try {
-        const { choices } = envelope.parse(await response.json());
-        const { finish_reason: finishReason, message: { content, refusal } } = choices[0];
-        if (refusal || finishReason === "content_filter") {
-          throw new AppError("provider_refusal", 422, "The provider could not analyse this request. Review what you submitted and try again.");
-        }
-        if (finishReason === "length") throw tokenLimit();
-        return extractionSchema.parse(JSON.parse(content ?? ""));
-      } catch (error) {
-        if (signal.aborted) throw new AppError("provider_timeout", 504, "Analysis timed out or was interrupted. Retry your request.", true);
-        if (error instanceof AppError) throw error;
-        throw new InvalidModelResponse();
-      }
+    extract(messages, signal, operation = "analyse", bestEffort = false) {
+      const budget = !groq ? 8500 : operation === "clarify" ? 2000 : messages[1].content.length <= 2500 ? 3000 : 4600;
+      return complete(messages, signal, extractionSchema, extractionWire, "briefready_extraction", budget, bestEffort);
+    },
+    audit(messages, signal) {
+      return complete(messages, signal, auditResponseSchema, auditWire, "briefready_semantic_audit", 4500);
     },
   };
 }

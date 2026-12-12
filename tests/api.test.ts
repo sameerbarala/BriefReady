@@ -143,11 +143,13 @@ describe("OpenAI adapter contract", () => {
   it("sends a strict JSON schema and retries invalid JSON before accepting a valid envelope", async () => {
     const fetchMock = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: "not JSON" } }] }))
-      .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: JSON.stringify(websiteExtraction) } }] }));
+      .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: JSON.stringify(websiteExtraction) } }] }))
+      .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: "{\"decisions\":[]}" } }] }));
     const api = createApi({ ...settings, provider: () => openAIProvider("fixture-token", "gpt-4o-mini", fetchMock) });
     const response = await api.analyse(incoming({ request: demoRequest }));
     expect(response.status).toBe(200);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(JSON.parse(String(fetchMock.mock.calls[2][1]?.body)).response_format.json_schema.name).toBe("briefready_semantic_audit");
     const [url, options] = fetchMock.mock.calls[0];
     const payload = JSON.parse(String(options?.body));
     expect(url).toBe("https://api.openai.com/v1/chat/completions");

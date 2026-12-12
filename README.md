@@ -5,7 +5,7 @@
 BriefReady helps freelancers and small teams turn a vague client message into an editable project brief. It surfaces open decisions about scope, deadlines, ownership and acceptance before they turn into development assumptions. Clients get focused questions they can answer in plain language.
 
 - Paste a request without signing in and analyse it with GroqCloud. Review Confirmed, Unclear and Missing decisions alongside the original text.
-- **Evidence verification.** Select a quote to highlight its exact place in the request or a recorded answer. Exact matching establishes where the words came from. A reviewer still checks whether they support the claim.
+- **Evidence verification.** Select a quote to highlight its exact place in the request or a recorded answer. The Evidence audit tab checks whether those words support the full decision and links back to the original text.
 - **Scope-risk prioritisation.** Use the readiness score and ranked risks to see which open decisions could affect scope, schedule or sign-off. Copy prioritised questions and track confirmed deliverables.
 - **Clarification with new evidence.** Review contradictory project budgets or delivery dates side by side. Record a client answer and keep the original evidence, manual edits and checklist state.
 - Copy the editable brief or checklist, download Markdown or print to PDF.
@@ -53,7 +53,7 @@ The production build uses Webpack. Playwright starts the compiled app and exerci
 
 ## Responsible AI and privacy
 
-The configured provider receives the request and relevant clarifications. GroqCloud is the default and its data terms apply. Remove unnecessary confidential details before submitting. BriefReady does not log client text or save it to a database. The working draft stays in the current tab and is lost on reload or navigation. Export useful work before leaving.
+The configured provider may receive the request and clarification history during extraction and semantic verification. GroqCloud is the default and its data terms apply. Remove unnecessary confidential details before submitting. BriefReady does not log client text or save it to a database. The working draft stays in the current tab and is lost on reload or navigation. Export useful work before leaving.
 
 Use the brief as a working draft. Exact quotes can still have the wrong interpretation, relevant decisions can be missed and readiness is a weighted heuristic. Conflict and coverage checks recognise common English wording and date and currency formats. A session accepts up to eight client answers. The public AI endpoints share a per-IP Vercel rate limit, and the provider free-tier quota is shared across the deployment.
 
@@ -61,7 +61,7 @@ The solo participant led product and engineering work with substantial OpenAI Co
 
 ## Round 3
 
-1. **Semantic Evidence Auditor** to flag claims that a quotation fails to support.
+1. **Semantic Evidence Auditor** is implemented in the Round 3 checkout. [Design, limitations and measured evaluation](SEMANTIC_AUDITOR.md)
 2. **Requirement Dependency Engine** to explain which development activities depend on open decisions.
 3. **Versioned Brief History and Conflict Resolution** to compare revisions and accept or reject conflicting instructions while preserving evidence.
 

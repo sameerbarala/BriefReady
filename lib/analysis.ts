@@ -1,9 +1,9 @@
 import { reconcileCommitments, resolveSourceConflicts } from "./commitments";
-import { completeCoverage, evidenceConcern, explicitExclusion, isInstructionEvidence, qualityExpectation, separateDesignModifier } from "./coverage";
+import { completeCoverage, evidenceConcern, explicitExclusion, isInstructionEvidence, qualityExpectation, reconcileAuditedFeatureGaps, separateDesignModifier } from "./coverage";
 import { combineEvidence, dateMentions, datesDisagree, decisionTopic, normalise, plainDescription, timelineTopic } from "./decisions";
 import { verifyEvidence } from "./evidence";
 import {
-  categoryLabel, type Category, type Clarification, type ClientQuestion, type Conflict,
+  categoryLabel, isSemanticallyRejected, type Category, type Clarification, type ClientQuestion, type Conflict,
   type Extraction, type ProposedDecision, type Requirement, type Risk, type Source,
 } from "./models";
 
@@ -38,7 +38,7 @@ const numericValues = (text: string) => [...text.matchAll(/\d+(?:[,.]\d+)*/g)].m
 const deliverableCategories: Category[] = ["scope", "deliverables", "features", "integrations"];
 const slugToId = (key: string) => `decision-${key}`;
 const questionId = (key: string) => `question-${key}`;
-const supportedText = ({ category, evidence, currentEvidenceCount, commitmentDisplay }: Requirement) => {
+export const supportedText = ({ category, evidence, currentEvidenceCount, commitmentDisplay }: Requirement) => {
   if (commitmentDisplay) return commitmentDisplay;
   if (currentEvidenceCount) return evidence.slice(0, currentEvidenceCount).map(({ quote }) => quote).join(" / ");
   const current = category === "timeline" && evidence[0]?.sourceId !== "request"
@@ -401,11 +401,25 @@ export function applyClarification(
 }
 
 export function deriveAnalysis(snapshot: AnalysisSnapshot, state = "") {
+  const reviewed = snapshot.requirements.map((row): Requirement => isSemanticallyRejected(row.semanticAudit)
+    ? { ...row, status: "unclear", needsReview: true }
+    : row);
+  const requirements = reconcileAuditedFeatureGaps(snapshot.requirements, reviewed);
+  const summary = requirements.some((row) => isSemanticallyRejected(row.semanticAudit))
+    ? groundedSummary(requirements, [], snapshot.sources) : snapshot.summary;
+  snapshot = { ...snapshot, requirements, summary };
   const confirmed = snapshot.requirements.filter(({ status }) => status === "confirmed");
   const unresolved = snapshot.requirements.filter(({ status }) => status !== "confirmed");
   const risks = unresolved.map((row): Risk => {
     const conflict = snapshot.conflicts.find(({ requirementIds }) => requirementIds.includes(row.id));
     const conflictWording = conflict?.evidence.slice(0, 2).map(({ quote }) => `“${quote.trim().slice(0, 75)}”`).join(" or ");
+    if (isSemanticallyRejected(row.semanticAudit) && !conflict) return {
+      title: `${categoryLabel[row.category]} · ${plainDescription(row)}`,
+      severity: impact[row.category],
+      explanation: row.semanticAudit!.explanation,
+      requirementIds: [row.id],
+      action: "Review the extraction against the original source.",
+    };
     const disputed = row.reviewReason?.includes("contradiction");
     return {
       title: `${categoryLabel[row.category]} · ${plainDescription(row)}`,
@@ -422,6 +436,8 @@ export function deriveAnalysis(snapshot: AnalysisSnapshot, state = "") {
   const seenQuestions = new Set<string>();
   for (const risk of risks) {
     const row = unresolved.find(({ id }) => id === risk.requirementIds[0])!;
+    if (isSemanticallyRejected(row.semanticAudit) &&
+      !snapshot.conflicts.some(({ requirementIds }) => requirementIds.includes(row.id))) continue;
     let text = risk.action;
     if (seenQuestions.has(normalise(text)) && row.category === "design") {
       text = `For ${row.description.replace(/[.!?]+$/, "")}, ${text.charAt(0).toLowerCase()}${text.slice(1)}`;
@@ -431,6 +447,10 @@ export function deriveAnalysis(snapshot: AnalysisSnapshot, state = "") {
     seenQuestions.add(fingerprint);
     questions.push({ id: questionId(row.key), text, priority: risk.severity, status: "open", requirementId: row.id });
   }
+  const clarifications = snapshot.clarifications.map((answer) => answer.outcome === "resolved" &&
+    snapshot.resolved.some((question) => question.id === answer.questionId &&
+      requirements.some((row) => row.id === question.requirementId && isSemanticallyRejected(row.semanticAudit)))
+    ? { ...answer, outcome: "review" as const } : answer);
   questions.push(...snapshot.resolved.filter(({ requirementId }) => confirmed.some(({ id }) => id === requirementId)));
 
   const checklistSeen = new Set<string>();
@@ -454,7 +474,7 @@ export function deriveAnalysis(snapshot: AnalysisSnapshot, state = "") {
     actions: questions.filter(({ status }) => status === "open").slice(0, 3).map(({ text }) => text),
   };
   const markdown = buildBrief(snapshot.title, snapshot.requirements, deliverables.map(({ description }) => description), snapshot.conflicts, snapshot.summary);
-  return { ...snapshot, risks, questions, deliverables, readiness, brief: { title: snapshot.title, markdown }, state };
+  return { ...snapshot, clarifications, risks, questions, deliverables, readiness, brief: { title: snapshot.title, markdown }, state };
 }
 
 const markdownText = (text: string) => text.replace(/[\t\r\n]+/g, " ").replace(/[\\<>&`*_\[\]]/g, "\\$&");
@@ -480,7 +500,11 @@ export function buildBrief(title: string, requirements: Requirement[], deliverab
     ...section("Responsibilities", [...confirmedFor("responsibilities"), ...confirmedFor("hosting"), ...confirmedFor("revisions")]),
     ...section("Acceptance criteria", confirmedFor("acceptance")),
     "## Unresolved decisions", "",
-    ...requirements.filter(({ status }) => status !== "confirmed").map((row) => `- To be confirmed · ${markdownText(plainDescription(row))}`),
+    ...requirements.filter(({ status, semanticAudit }) => status !== "confirmed" && !isSemanticallyRejected(semanticAudit)).map((row) => `- To be confirmed · ${markdownText(plainDescription(row))}`),
+    ...requirements.filter(({ semanticAudit }) => isSemanticallyRejected(semanticAudit)).map(
+      (row) => `- Extraction needs review · ${markdownText(row.semanticAudit!.explanation)}`),
+    ...(requirements.some(({ semanticAudit }) => semanticAudit?.verdict === "not_verified")
+      ? ["", "Some grounded decisions could not be semantically verified. Review their source before using this draft."] : []),
     ...conflicts.map(({ evidence }) => `- Review conflicting wording · ${markdownText(evidence.map(({ quote }) => quote).join(" / "))}`),
   ].join("\n").trimEnd() + "\n";
 }

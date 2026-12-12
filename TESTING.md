@@ -1,5 +1,10 @@
 # Verification report
 
+## Round 3 semantic evidence auditor
+
+The default fixture suite validates the audited pipeline and preserves existing Round 2 regression coverage. The provider contract tests still assert extraction retry semantics and now also validate the separate audit wire operation. Live semantic judgment is measured with 31 held-out pairs and a separate opt-in application smoke test. [Dataset, confusion matrix and reproduction commands](SEMANTIC_AUDITOR.md) · [Local release checks and baseline](ROUND3_PROGRESS.md)
+
+
 ## BR-013 · Master Prompt 5.2 clarification
 
 The pre-patch analysis detected both conflicts in the synthetic clothing-store request. Its clarification parser required a currency marker in labelled amounts and treated wording such as “This replaces the earlier budget” as another active amount. The generated model patch could also add a warning by comparing the selected value with the old dispute. A fixture replay against the published code reproduced **Open → Conflict → Open** for the exact three answers. The explicit replacement also stayed open when submitted immediately after a fresh analysis. The original hosted model responses were unavailable. The signed-state and browser checks isolate backend resolution from question display.

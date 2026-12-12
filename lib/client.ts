@@ -7,7 +7,7 @@ export async function submitAnalysis(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
-    signal: AbortSignal.any([signal, AbortSignal.timeout(45_000)]),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(55_000)]),
   });
   const data = await response.json().catch(() => null);
   if (!response.ok) {

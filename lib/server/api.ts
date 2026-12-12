@@ -7,6 +7,7 @@ import { AppError } from "./errors";
 import { extractionMessages } from "./prompt";
 import { configuredProvider, extractWithRetry, type ModelProvider } from "./provider";
 import { stateSigningSecret } from "./provider-config";
+import { auditSnapshot } from "./semantic-audit";
 import { openState, sealState } from "./state";
 
 const maxBytes = 336_000;
@@ -107,10 +108,11 @@ export function createApi(dependencies: Dependencies = live) {
     analyse: route(async (request) => {
       const input = validated(projectRequestSchema, await parseBody(request, 80_000), `Enter a project request between 1 and ${MAX_REQUEST.toLocaleString("en")} characters.`);
       const source: Source = { id: "request", kind: "request", text: input.request, questionId: null };
-      const output = await extractWithRetry(dependencies.provider(), extractionMessages([source]), request.signal, dependencies.timeouts);
+      const provider = dependencies.provider();
+      const output = await extractWithRetry(provider, extractionMessages([source]), request.signal, dependencies.timeouts);
       if (!output.isProjectRequest) throw new AppError("not_a_project", 422, "This text does not appear to describe a project. Paste a client request and try again.");
       if (!output.decisions.length) throw new AppError("no_decisions", 422, "The request did not provide enough context to identify project decisions. Add more detail.");
-      return initialSnapshot(output, source);
+      return auditSnapshot(initialSnapshot(output, source), provider, request.signal);
     }),
     clarify: route(async (request, secret) => {
       const input = validated(clarificationInputSchema, await parseBody(request, maxBytes), `Enter a client answer between 1 and ${MAX_ANSWER.toLocaleString("en")} characters.`);
@@ -123,12 +125,13 @@ export function createApi(dependencies: Dependencies = live) {
       const targetKey = prior.requirements.find(({ id }) => id === question.requirementId)!.key;
       const source: Source = { id: `answer-${prior.clarifications.length + 1}`, kind: "clarification", questionId: question.id, text: input.answer };
       const messages = extractionMessages([...prior.sources, source], { prior: prior.requirements, targetKey, question: question.text });
-      const output = await extractWithRetry(dependencies.provider(), messages, request.signal, { ...dependencies.timeouts, operation: "clarify" });
+      const provider = dependencies.provider();
+      const output = await extractWithRetry(provider, messages, request.signal, { ...dependencies.timeouts, operation: "clarify" });
       const next = applyClarification(prior, output.isProjectRequest ? output : { ...output, decisions: [], conflicts: [] }, source, question);
       if (!output.isProjectRequest && next.clarifications.at(-1)?.outcome !== "resolved") {
         throw new AppError("unrelated_answer", 422, "This answer could not be connected to the project. Check the answer and try again.");
       }
-      return next;
+      return auditSnapshot(next, provider, request.signal, prior);
     }),
   };
 }
