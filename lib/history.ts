@@ -20,6 +20,7 @@ const revisionSchema = z.strictObject({
 });
 const historySchema = z.strictObject({
   projectId: z.uuid(), sources: z.array(sourceSchema).max(9),
+  latestRevisionId: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   revisions: z.array(revisionSchema).min(1).max(MAX_REVISIONS),
 }).superRefine(({ revisions, sources }, ctx) => {
   const sourceIndex = new Map(sources.map((source) => [source.id, source]));
@@ -54,6 +55,7 @@ const savedSchema = z.strictObject({
   }).strict(),
   draft: draftSchema, draftAtEdit: draftSchema, done: z.array(z.string()).max(300),
 }).refine(({ history, result }) => result.projectId === history.projectId &&
+  (!history.latestRevisionId || history.latestRevisionId === result.revisionId) &&
   history.sources.slice(1).every(({ id, text }, index) => result.clarifications[index]?.id === id && result.clarifications[index].text === text) &&
   result.clarifications.length === history.sources.length - 1);
 
@@ -138,7 +140,7 @@ export function recordRevision(history: ProjectHistory | null, result: AnalysisR
   // Whole source texts are stored once. Unresolved answers remain visible even when no revision is created.
   const sourceIndex = sameProject && history.sources.length === sources.length ? history.sources : freeze(structuredClone(sources));
   if (sameProject && (!material || history.revisions.length >= MAX_REVISIONS)) {
-    return { ...history, sources: sourceIndex };
+    return { ...history, sources: sourceIndex, latestRevisionId: result.revisionId };
   }
   const parent = sameProject ? previous : undefined;
   const revision = freeze({
@@ -146,7 +148,7 @@ export function recordRevision(history: ProjectHistory | null, result: AnalysisR
     created: [parent?.created ?? "", new Date().toISOString()].sort()[1],
     origin, snapshot: structuredClone(snapshot), sourceIds: sources.map(({ id }) => id), ...(answerId && { answerId }), draft, done: [...done],
   });
-  return { projectId, sources: sourceIndex, revisions: [...(sameProject ? history.revisions : []), revision] };
+  return { projectId, sources: sourceIndex, latestRevisionId: result.revisionId, revisions: [...(sameProject ? history.revisions : []), revision] };
 }
 
 export function restoreProject(storage: Pick<Storage, "getItem">) {

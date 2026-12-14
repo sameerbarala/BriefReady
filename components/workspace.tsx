@@ -97,6 +97,9 @@ export function Workspace({ provider, startWithSample }: { provider: string | nu
   }, [cooling]);
   const [notice, setNotice] = useState("");
   const controller = useRef<AbortController | null>(null);
+  const latestResult = useRef<AnalysisResult | null>(null);
+  const recoveryEnabled = useRef(false);
+  const restored = useRef(false);
   const requestField = useRef<HTMLTextAreaElement>(null);
   const resultsHeading = useRef<HTMLDivElement>(null);
   const feedback = useRef<HTMLDivElement>(null);
@@ -112,8 +115,14 @@ export function Workspace({ provider, startWithSample }: { provider: string | nu
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
       try {
+        if (restored.current) {
+          if (startWithSample) { setRequest(samples[0].request); setIntakeOpen(true); }
+          return;
+        }
+        restored.current = true;
         const saved = restoreProject(window.sessionStorage);
         if (saved) {
+          latestResult.current = saved.result;
           setResult(saved.result);
           if (startWithSample) {
             setRequest(samples[0].request);
@@ -125,6 +134,7 @@ export function Workspace({ provider, startWithSample }: { provider: string | nu
           setEditing(saved.draft);
           setDraftAtEdit(saved.draftAtEdit);
           setDone(saved.done);
+          recoveryEnabled.current = true;
           setRemember(true);
         }
       } catch {
@@ -139,6 +149,7 @@ export function Workspace({ provider, startWithSample }: { provider: string | nu
   useEffect(() => {
     if (!remember || !history || !result) return;
     const frame = window.requestAnimationFrame(() => {
+      if (!recoveryEnabled.current || latestResult.current !== result) return;
       try {
         saveProject(window.sessionStorage, history, result, editing, draftAtEdit, done);
         setStorageWarning("");
@@ -259,7 +270,7 @@ export function Workspace({ provider, startWithSample }: { provider: string | nu
   }
 
   async function run(operation: Operation) {
-    if (controller.current || (operation.type !== "resolve" && cooldownUntil.current > Date.now())) return;
+    if (controller.current || latestResult.current !== result || (operation.type !== "resolve" && cooldownUntil.current > Date.now())) return;
     if (operation.type === "analyse" && operation.request.length > MAX_REQUEST) {
       setFailure({ text: `Shorten the request to ${MAX_REQUEST.toLocaleString("en")} characters before analysing.` });
       return;
@@ -293,13 +304,17 @@ export function Workspace({ provider, startWithSample }: { provider: string | nu
         } : { state: result?.state, questionId: operation.questionId, answer: operation.answer,
           projectId: result?.projectId, revisionId: result?.projectId ? result.revisionId : undefined,
         }, abort.signal, operation.type === "resolve" ? undefined : startCooldown, () => setFallbackAttempted(true));
-      if (abort.signal.aborted) return;
+      if (abort.signal.aborted || controller.current !== abort || latestResult.current !== result) return;
       if ("unchangedCommitment" in next) {
         setNoticeWarning(true);
         setNotice("That matches the existing commitment. The project is unchanged.");
         return;
       }
       const continuing = operation.type !== "analyse";
+      if (continuing && result?.projectId && next.projectId && (result.projectId !== next.projectId ||
+          result.sources.some(({ id, text }, index) => next.sources[index]?.id !== id || next.sources[index].text !== text))) {
+        throw new AnalysisRequestError("A response for an older project revision was ignored. Your current work is still open.", true);
+      }
       const completed = continuing ? done.filter((id) => {
         const before = result?.deliverables.find((item) => item.id === id);
         const after = next.deliverables.find((item) => item.id === id);
@@ -307,8 +322,18 @@ export function Workspace({ provider, startWithSample }: { provider: string | nu
       }) : [];
       const origin = operation.type === "resolve" ? operation.choice.action === "accept" ? "Conflict accepted" : "Conflict rejected"
         : operation.type === "verify" ? operation.answerId === "request" ? "Request verification" : "Answer verification" : continuing ? "Client clarification" : "Initial analysis";
-      setHistory(recordRevision(continuing ? history : null, next, origin, continuing ? editing : null, completed,
-        operation.type === "verify" && operation.answerId !== "request" ? operation.answerId : undefined));
+      const nextHistory = recordRevision(continuing ? history : null, next, origin, continuing ? editing : null, completed,
+        operation.type === "verify" && operation.answerId !== "request" ? operation.answerId : undefined);
+      latestResult.current = next;
+      if (recoveryEnabled.current) {
+        try {
+          saveProject(window.sessionStorage, nextHistory, next, continuing ? editing : null, continuing ? draftAtEdit : null, completed);
+          setStorageWarning("");
+        } catch {
+          setStorageWarning("The latest changes could not be saved in this tab. Keep this tab open and export your brief.");
+        }
+      }
+      setHistory(nextHistory);
       setResult(next);
       setDone(completed);
       if (operation.type === "analyse") {
@@ -384,6 +409,7 @@ export function Workspace({ provider, startWithSample }: { provider: string | nu
     if (!history || !result) return;
     try {
       saveProject(window.sessionStorage, history, result, editing, draftAtEdit, done);
+      recoveryEnabled.current = true;
       setRemember(true);
       setStorageWarning("");
     } catch {
@@ -394,6 +420,7 @@ export function Workspace({ provider, startWithSample }: { provider: string | nu
   function removeSavedProject() {
     try {
       window.sessionStorage.removeItem(STORAGE_KEY);
+      recoveryEnabled.current = false;
       setRemember(false);
       setStorageWarning("");
       return true;
@@ -405,6 +432,7 @@ export function Workspace({ provider, startWithSample }: { provider: string | nu
 
   function clearProject() {
     if (!window.confirm("Clear this project's saved history, working brief and checklist?") || !removeSavedProject()) return;
+    latestResult.current = null;
     setResult(null);
     setFallbackAttempted(false);
     setHistory(null);

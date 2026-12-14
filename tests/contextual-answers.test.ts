@@ -1,13 +1,14 @@
 import { expect, it, vi } from "vitest";
 import { inspectDependencies } from "../lib/dependency-graph";
-import { recordRevision } from "../lib/history";
+import { recordRevision, restoreProject, saveProject } from "../lib/history";
 import { analysisSchema, type AnalysisResult, type ClientQuestion } from "../lib/models";
 import { planningDecisionTopics } from "../lib/planning-coverage";
 import { createApi } from "../lib/server/api";
 import { AppError } from "../lib/server/errors";
+import { configuredProvider } from "../lib/server/provider";
 import type { AuditMessages } from "../lib/server/semantic-audit";
 import { auditSupported } from "./dependency-fixtures";
-import { decision, extraction } from "./fixtures";
+import { decision, extraction, quote } from "./fixtures";
 import { inventory107, inventory107Extraction } from "./inventory107-fixture";
 
 const body = (data: unknown) => new Request("http://localhost/api", {
@@ -32,7 +33,7 @@ async function project(request = inventory107, initial = inventory107Extraction,
   const api = createApi({ guard() {}, secret: () => "contextual-answer-fixture", provider: () => ({ extract, audit: verify }) });
   const state = await parse(await api.analyse(body({ request })));
   const clarify = (prior: AnalysisResult, selected: ClientQuestion, answer: string) =>
-    api.clarify(body({ state: prior.state, questionId: selected.id, answer }));
+    api.clarify(body({ state: prior.state, projectId: prior.projectId, revisionId: prior.revisionId, questionId: selected.id, answer }));
   const answer = async (prior: AnalysisResult, selected: ClientQuestion, text: string) => parse(await clarify(prior, selected, text));
   return { api, state, extract, verify, answer, clarify };
 }
@@ -88,8 +89,7 @@ it("resolves the seven inventory decisions from short answers and verifies each 
   expect(history.revisions[0].snapshot.conflicts).toHaveLength(3);
   expect(history.revisions.at(-1)).toMatchObject({ draft: "Manual draft example", done: ["deliverable-staff-add"] });
   expect(extract).toHaveBeenCalledTimes(1);
-  expect(verify).toHaveBeenCalledTimes(5);
-  expect(verify.mock.calls.slice(1).map(([messages]) => JSON.parse(messages[1].content).decisions.length)).toEqual([1, 1, 1, 1]);
+  expect(verify).toHaveBeenCalledTimes(1);
 });
 
 it.each(["Only admin", "Admin only", "Admins", "Only administrators", "Only Admin users can delete products."])(
@@ -139,7 +139,16 @@ it.each([
   const final = await answer(state, selected, raw);
   expect(rowFor(final, selected).description).toBe(`Low-stock threshold: Trigger ${meaning}.`);
   expect(planningDecisionTopics(rowFor(final, selected))).toEqual(["stock-threshold"]);
-  expect(verify).toHaveBeenCalledTimes(2);
+  expect(verify).toHaveBeenCalledTimes(1);
+});
+
+it("keeps inclusive and strict thresholds distinct", async () => {
+  const { state, answer } = await project();
+  const selected = question(state, /stock level/i);
+  const strict = await answer(state, selected, "below 10");
+  const proposed = await answer(strict, selected, "at or below 10");
+  expect(proposed.conflicts).toHaveLength(strict.conflicts.length + 1);
+  expect(proposed.conflicts.at(-1)?.evidence.map(({ quote }) => quote)).toEqual(["below 10", "at or below 10"]);
 });
 
 it("records the value without guessing the operator and verifies both raw answers after follow-up", async () => {
@@ -154,7 +163,7 @@ it("records the value without guessing the operator and verifies both raw answer
   expect(rowFor(finished, threshold)).toMatchObject({ status: "confirmed", currentEvidenceCount: 2,
     description: "Low-stock threshold: Trigger at or below 10.", semanticAudit: { evidenceIndices: [0, 1] } });
   expect(finished.clarifications.map(({ text, outcome }) => [text, outcome])).toEqual([["10", "resolved"], ["At or below", "resolved"]]);
-  expect(verify).toHaveBeenCalledTimes(2);
+  expect(verify).toHaveBeenCalledTimes(1);
   expect(extract).toHaveBeenCalledOnce();
 });
 
@@ -201,7 +210,7 @@ it.each([
   expect(final.deliverables.some(({ requirementId }) => requirementId === selected.requirementId)).toBe(intent === "required");
   expect(final.clarifications.at(-1)?.outcome).toBe("resolved");
   expect(extract).toHaveBeenCalledOnce();
-  expect(verify).toHaveBeenCalledTimes(2);
+  expect(verify).toHaveBeenCalledTimes(1);
 });
 
 it("handles arbitrary project roles, wording, bullet lists and duplicates in a different domain", async () => {
@@ -223,7 +232,7 @@ it("handles arbitrary project roles, wording, bullet lists and duplicates in a d
   expect(duplicate.revisionId).toBe(current.revisionId);
   expect(duplicate.clarifications).toHaveLength(4);
   expect(extract).toHaveBeenCalledOnce();
-  expect(verify).toHaveBeenCalledTimes(5);
+  expect(verify).toHaveBeenCalledTimes(1);
 });
 
 it.each(["Maybe", "Not sure", "Whatever is best", "Around 80k, possibly more", "Yes", "USD 80000"])(
@@ -259,22 +268,34 @@ it("rejects unrelated text through the broader extraction path", async () => {
 });
 
 it("keeps prerequisites blocked on audit failure and retries only verification of the same answer", async () => {
+  const freeForm = "Trigger low-stock alerts when remaining warehouse stock falls below 10 units in any shelf.";
+  const thresholdRow = (id: string) => decision(id, "features", "Low-stock threshold: Trigger below 10 units.", freeForm, {
+    evidence: [quote(freeForm, "answer-1")],
+  });
+  const extract = vi.fn(async (_messages: unknown, _signal: unknown, operation?: string) =>
+    operation === "clarify"
+      ? extraction([thresholdRow("coverage-stock-threshold")])
+      : inventory107Extraction);
   const audit = vi.fn(auditSupported).mockImplementationOnce(auditSupported)
     .mockRejectedValueOnce(new AppError("provider_rate_limit", 429, "Fixture rate limit", true, 5));
-  const { state, answer, extract, api } = await project(inventory107, inventory107Extraction, audit);
+  const api = createApi({ guard() {}, secret: () => "contextual-answer-fixture", provider: () => ({ extract, audit }) });
+  const state = await parse(await api.analyse(body({ request: inventory107 })));
   const selected = question(state, /stock level/i);
-  const pending = await answer(state, selected, "Below 10 units");
+  const pending = await parse(await api.clarify(body({
+    state: state.state, projectId: state.projectId, revisionId: state.revisionId,
+    questionId: selected.id, answer: freeForm,
+  })));
   expect(pending.clarifications.at(-1)?.outcome).toBe("pending_verification");
   expect(pending.deliverables.some(({ requirementId }) => requirementId === selected.requirementId)).toBe(false);
   const retried = await parse(await api.clarify(body({ action: "verify", state: pending.state, projectId: pending.projectId,
     revisionId: pending.revisionId, answerId: pending.clarifications.at(-1)?.id })));
   expect(retried.clarifications).toHaveLength(1);
   expect(retried.clarifications.at(-1)?.outcome).toBe("resolved");
-  expect(extract).toHaveBeenCalledOnce();
+  expect(extract).toHaveBeenCalledTimes(2);
   expect(audit).toHaveBeenCalledTimes(3);
   const payload = JSON.parse((audit.mock.calls.at(-1)?.[0] as AuditMessages)[1].content);
-  expect(payload).toMatchObject({ decisions: [{ id: selected.requirementId, contextual: true }],
-    questions: [{ sourceId: "answer-1", question: selected.text, requirementId: selected.requirementId }] });
+  expect(payload).toMatchObject({ decisions: [{ id: selected.requirementId }],
+    questions: [{ sourceId: "answer-1", question: selected.text }] });
 });
 
 it("uses an arbitrary currency and keeps a shared month and day ambiguous across different years", async () => {
@@ -363,4 +384,188 @@ it("preserves the scope of a signed pilot question without adding a current-rele
   expect(rowFor(final, selected).description).toBe("Include renewal reminders for the pilot");
   expect(final.clarifications.at(-1)?.question).toBe(selected.text);
   expect(extract).toHaveBeenCalledTimes(2);
+});
+
+it("preserves verified inventory decisions when equivalent recipient wording follows an evidence review", async () => {
+  let failedAnswer = false;
+  const freeForm = "Send alerts to the admin operations desk and escalation alias.";
+  const extractInitialAndReview = vi.fn(async (_messages: unknown, _signal: unknown, operation?: string) =>
+    operation === "clarify"
+      ? extraction([decision("coverage-alert-recipients", "features", "Low-stock alert recipients: Admin", freeForm, {
+          status: "confirmed", intent: "required", evidence: [quote(freeForm, "answer-6")],
+        })])
+      : inventory107Extraction);
+  const audit = vi.fn(async (messages: AuditMessages) => {
+    const result = await auditSupported(messages);
+    return failedAnswer ? { decisions: result.decisions.map((row) => ({ ...row,
+      verdict: "partial", issue: "insufficient_evidence", explanation: "The fixture requests more recipient evidence.",
+    })) } : result;
+  });
+  const api = createApi({ guard() {}, secret: () => "contextual-answer-fixture", provider: () => ({ extract: extractInitialAndReview, audit }) });
+  const state = await parse(await api.analyse(body({ request: inventory107 })));
+  const answer = async (prior: AnalysisResult, selected: ClientQuestion, text: string) =>
+    parse(await api.clarify(body({ state: prior.state, projectId: prior.projectId, revisionId: prior.revisionId, questionId: selected.id, answer: text })));
+  let current = state;
+  for (const [pattern, text] of [
+    [/allowed to delete/i, "admin"], [/budget/i, "80000"], [/delivery date/i, "10 march"],
+    [/stock level/i, "below 10"], [/fields are required/i, "Name, SKU, price, quantity, category"],
+  ] as const) current = await answer(current, question(current, pattern), text);
+  const recipient = question(current, /receive low-stock/i);
+  const before = current;
+  failedAnswer = true;
+  const review = await answer(current, recipient, freeForm);
+  expect(review.clarifications.at(-1)?.outcome).toBe("review");
+  const extract = vi.fn(async () => extraction([decision(
+    rowFor(review, recipient).key, rowFor(review, recipient).category, "Recipients for low-stock alerts: Admin.", null,
+    { status: "confirmed", intent: "required", evidence: [{ sourceId: "answer-7", quote: "Notify the admin team.", occurrence: null }] },
+  )]));
+  const verify = vi.fn<NonNullable<import("../lib/server/provider").ModelProvider["audit"]>>(async () => {
+    throw new AppError("provider_overload", 503, "Fictional provider outage.");
+  });
+  const failingApi = createApi({ guard() {}, secret: () => "contextual-answer-fixture", provider: () => ({ extract, audit: verify }) });
+  current = await parse(await failingApi.clarify(body({ state: review.state, questionId: recipient.id, answer: "Notify the admin team." })));
+  expect({
+    conflicts: current.conflicts.length, pending: current.readiness.pendingVerification, startsOver: current.requirements.some((row) =>
+      row.semanticAudit?.availability === "unavailable" && row.evidence[0]?.sourceId === "request"),
+    kept: current.readiness.confirmed, previous: before.readiness.confirmed,
+  }).toEqual({ conflicts: 0, pending: 1, startsOver: false, kept: before.readiness.confirmed, previous: before.readiness.confirmed });
+  expect(current.readiness.percentage).toBe(before.readiness.percentage);
+  const pending = current.clarifications.at(-1)!;
+  expect(pending).toMatchObject({ text: "Notify the admin team.", outcome: "pending_verification" });
+  expect(current.clarifications.at(-2)).toMatchObject({ text: freeForm, outcome: "review" });
+  expect(verify.mock.calls.map(([messages]) => JSON.parse(messages[1].content).decisions.map(({ id }: { id: string }) => id)))
+    .toEqual([[recipient.requirementId]]);
+  expect(extract).toHaveBeenCalledOnce();
+  failedAnswer = false;
+  current = await parse(await api.clarify(body({ state: current.state, projectId: current.projectId,
+    revisionId: current.revisionId, action: "verify", answerId: pending.id })));
+  current = await answer(current, question(current, /low-stock alerts be delivered/i), "email");
+  expect(current.questions.every(({ status }) => status === "resolved")).toBe(true);
+  expect(current.conflicts).toEqual([]);
+  expect(inspectDependencies(current.dependencies)?.activities.every(({ status }) => status === "ready")).toBe(true);
+  expect(current.deliverables.every(({ description }) => !/barcode|supplier/i.test(description))).toBe(true);
+});
+
+it.each(["admin", "Admin", "admins", "administrator users", "only admin", "admins only"])(
+  "records equivalent recipients (%s) without provider work or a second active commitment", async (wording) => {
+    const { state, answer, verify, extract } = await project();
+    const selected = question(state, /receive low-stock/i);
+    const first = await answer(state, selected, "admin users");
+    const next = await answer(first, selected, wording);
+    expect(rowFor(next, selected)).toMatchObject({ status: "confirmed", currentEvidenceCount: 1,
+      semanticAudit: rowFor(first, selected).semanticAudit,
+      evidence: [expect.objectContaining({ quote: "admin users" }), expect.objectContaining({ quote: wording })] });
+    expect(next.clarifications.map(({ text }) => text)).toEqual(["admin users", wording]);
+    expect(next.conflicts).toEqual(state.conflicts);
+    expect(next.readiness).toEqual(first.readiness);
+    const repeated = await answer(next, selected, wording);
+    expect(repeated.revisionId).toBe(next.revisionId);
+    expect(repeated.clarifications).toHaveLength(2);
+    expect([extract.mock.calls.length, verify.mock.calls.length]).toEqual([1, 1]);
+  },
+);
+
+it("requires a choice for a different recipient set and verifies the selected wording", async () => {
+  const { state, api, answer, extract, verify } = await project();
+  const recipients = question(state, /receive low-stock/i);
+  let current = await answer(state, recipients, "Admins only");
+  const same = await parse(await api.clarify(body({ state: current.state, questionId: `revision-${recipients.requirementId}`, answer: "admin" })));
+  expect(same.conflicts).toEqual(current.conflicts);
+  expect(same.clarifications.at(-1)?.text).toBe("admin");
+  current = await parse(await api.clarify(body({ state: same.state, questionId: `revision-${recipients.requirementId}`, answer: "Admin and Staff" })));
+  expect(current.conflicts).toHaveLength(state.conflicts.length + 1);
+  expect(current.clarifications.at(-1)?.outcome).toBe("conflict");
+  expect(rowFor(current, recipients)).toMatchObject({ status: "unclear" });
+  current = await answer(current, question(current, /which commitment applies.*admin and staff/i), "Use Admin and Staff");
+  expect(current.conflicts).toEqual(state.conflicts);
+  expect(rowFor(current, recipients)).toMatchObject({ status: "confirmed", description: "Recipients for low-stock alerts: Admin and Staff.",
+    evidence: [expect.objectContaining({ quote: "Use Admin and Staff" }), expect.objectContaining({ quote: "Admins only" }),
+      expect.objectContaining({ quote: "admin" })] });
+  expect([extract.mock.calls.length, verify.mock.calls.length]).toEqual([1, 1]);
+});
+
+it.each([
+  [/stock level/i, "Below 10 units", "less than ten"],
+  [/fields are required/i, "Name, SKU, price, quantity, category", "Category, quantity, price, SKU and Name"],
+  [/alerts be delivered/i, "SMS", "Text messages"],
+  [/budget/i, "80000", "INR 80,000"],
+  [/delivery date/i, "10 march", "10 March"],
+  [/delivery date/i, "10 march", "10 March 2027"],
+] as const)("retains the verified commitment when %s is restated", async (pattern, first, restated) => {
+  const { state, answer, verify, extract } = await project();
+  const selected = question(state, pattern);
+  const resolved = await answer(state, selected, first);
+  const audits = verify.mock.calls.length;
+  const next = await answer(resolved, selected, restated);
+  expect(next.clarifications.map(({ text }) => text)).toEqual([first, restated]);
+  expect(next.conflicts).toEqual(resolved.conflicts);
+  expect(rowFor(next, selected).semanticAudit).toEqual(rowFor(resolved, selected).semanticAudit);
+  expect(verify).toHaveBeenCalledTimes(audits);
+  expect(extract).toHaveBeenCalledOnce();
+});
+
+it.each([400, 429, 503])("isolates Gemini HTTP %s to an affected row and retries only its audit", async (status) => {
+  let fail = false;
+  let extractions = 0;
+  const freeFormRecipient = "Route low-stock notifications to the primary store ops inbox.";
+  const audits: string[][] = [];
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+  const send = vi.fn<typeof fetch>(async (_url, init) => {
+    const { contents } = JSON.parse(String(init?.body));
+    const payload = JSON.parse(contents[0].parts[0].text);
+    const result = (value: unknown) => Response.json({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: JSON.stringify(value) }] } }] });
+    if (!payload.decisions) {
+      extractions++;
+      return result(extractions === 1 ? inventory107Extraction : {
+        isProjectRequest: true,
+        decisions: [
+          decision("coverage-alert-recipients", "features", "Low-stock alert recipients: primary store ops inbox", freeFormRecipient, {
+            status: "confirmed", intent: "required", evidence: [{ sourceId: "answer-2", quote: freeFormRecipient, occurrence: null }],
+          }),
+        ],
+        conflicts: [],
+      });
+    }
+    audits.push(payload.decisions.map(({ id }: { id: string }) => id));
+    if (fail) return Response.json({ error: { status: status === 400 ? "INVALID_ARGUMENT" : status === 429 ? "RESOURCE_EXHAUSTED" : "UNAVAILABLE",
+      message: "private fixture diagnostic" } }, { status, headers: status === 429 ? { "Retry-After": "1" } : {} });
+    return result(await auditSupported([{ role: "system", content: "" }, { role: "user", content: JSON.stringify(payload) }]));
+  });
+  const api = createApi({ guard() {}, secret: () => "gemini-hotfix-test", provider: () => configuredProvider({
+    LLM_PROVIDER: "gemini", GEMINI_API_KEY: "fixture", GEMINI_ELIGIBILITY_CONFIRMED: "true", LLM_FALLBACK_ENABLED: "false",
+  }, send) });
+  try {
+    const start = await parse(await api.analyse(body({ request: inventory107 })));
+    const fields = question(start, /fields are required/i);
+    const first = await parse(await api.clarify(body({ state: start.state, questionId: fields.id, answer: "Name, SKU, price, quantity, category" })));
+    const recipient = question(first, /receive low-stock/i);
+    fail = true;
+    const response = await api.clarify(body({ state: first.state, questionId: recipient.id, answer: freeFormRecipient }));
+    if (status === 429) expect(response.headers.get("retry-after")).toBe("1");
+    const pending = await parse(response);
+    expect(pending.clarifications.map(({ outcome }) => outcome)).toEqual(["resolved", "pending_verification"]);
+    expect(pending.requirements.filter(({ semanticAudit }) => semanticAudit?.availability === "unavailable").map(({ id }) => id))
+      .toEqual([recipient.requirementId]);
+    expect(rowFor(pending, fields).semanticAudit).toEqual(rowFor(first, fields).semanticAudit);
+    expect(pending.readiness.confirmed).toBe(first.readiness.confirmed);
+    fail = false;
+    clock.mockReturnValue(Date.now() + 1_001);
+    const request = { state: pending.state, projectId: pending.projectId, revisionId: pending.revisionId,
+      action: "verify", answerId: pending.clarifications.at(-1)!.id };
+    const reverified = await parse(await api.clarify(body(request)));
+    expect(reverified.clarifications.every(({ outcome }) => outcome === "resolved")).toBe(true);
+    expect(audits.slice(-2)).toEqual([[recipient.requirementId], [recipient.requirementId]]);
+    expect(extractions).toBe(2);
+    expect((await api.clarify(body({ ...request, state: reverified.state }))).status).toBe(409);
+    const oldHistory = recordRevision(null, pending, "Initial analysis", null, []);
+    const history = recordRevision(oldHistory, reverified, "Answer verification", null, [], request.answerId);
+    let stored: string | null = null;
+    const storage = { getItem: () => stored, setItem: (_key: string, value: string) => { stored = value; } };
+    saveProject(storage, history, reverified, null, null, []);
+    expect(restoreProject(storage)?.result.revisionId).toBe(reverified.revisionId);
+    saveProject(storage, history, pending, null, null, []);
+    expect(() => restoreProject(storage)).toThrow();
+  } finally {
+    clock.mockRestore();
+  }
 });

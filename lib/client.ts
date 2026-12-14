@@ -23,10 +23,16 @@ export async function submitAnalysis(
     body: JSON.stringify(body),
     signal: AbortSignal.any([signal, AbortSignal.timeout(55_000)]),
   });
+  signal.throwIfAborted();
+  const base = response.headers.get("x-briefready-base-revision");
+  if (base !== null && (!("revisionId" in body) || body.revisionId !== base)) {
+    throw new AnalysisRequestError("A response for an older project revision was ignored. Your current work is still open.", true);
+  }
   if (response.headers.get("x-briefready-fallback") === "groq") onFallback?.();
   const retryAfter = retryAfterSeconds(response.headers.get("retry-after"));
   if (retryAfter !== undefined) onCooldown?.(retryAfter);
   const data = await response.json().catch(() => null);
+  signal.throwIfAborted();
   if (!response.ok) {
     const message = typeof data?.error?.message === "string" ? data.error.message : undefined;
     const fallback = response.status === 429

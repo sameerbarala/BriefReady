@@ -23,7 +23,10 @@ function canRevise(row: Requirement, snapshot: AnalysisSnapshot) {
 }
 
 export const revisableDecisions = (snapshot: AnalysisSnapshot) =>
-  snapshot.requirements.filter((row) => canRevise(row, snapshot)).map(({ id }) => id);
+  snapshot.requirements.filter((row) => canRevise(row, snapshot) ||
+    row.contextual && row.status === "confirmed" && row.semanticAudit?.verdict === "supported" &&
+      snapshot.resolved.some(({ requirementId }) => requirementId === row.id) &&
+      !snapshot.conflicts.some(({ requirementIds }) => requirementIds.includes(row.id))).map(({ id }) => id);
 
 export function conflictChoices(snapshot: AnalysisSnapshot) {
   return snapshot.conflicts.flatMap((conflict) => {
@@ -71,7 +74,7 @@ export function resolveConflict(snapshot: AnalysisSnapshot, input: ReturnType<ty
 
 export function explicitCommitmentSelection(snapshot: AnalysisSnapshot, target: Requirement, source: Source, question: ClientQuestion) {
   const text = source.text.trim();
-  if (!["budget", "timeline"].includes(target.category) || /[?;\n]|\b(?:not|instead|rather|or)\b/i.test(text)) return;
+  if (!["budget", "timeline"].includes(target.category) || /[?;\n]|\b(?:not|instead|rather|or|around|about|roughly|approximately|maybe|if|after|before)\b/i.test(text)) return;
   const choices = conflictChoices(snapshot).filter(({ decisionId }) => decisionId === target.id);
   if (!choices.length) return;
   const conflict = snapshot.conflicts.find(({ id }) => id === choices[0].conflictId)!;
@@ -80,8 +83,9 @@ export function explicitCommitmentSelection(snapshot: AnalysisSnapshot, target: 
   const span = exactSpan(source, text, source.text.indexOf(text));
   if (!span) return;
   const answer = adjudicableCommitment(target, span, [source], false, { unit: units.size === 1 ? [...units][0] : undefined });
-  const value = text.replace(/^(?:please )?use\s+/i, "").replace(/[.!]$/, "");
-  const shortDate = target.category === "timeline" && dateMentions(value).find((date) => date.quote === value && date.year === null);
+  const value = text.replace(/^(?:please )?(?:use|select|choose|approve)\s+/i, "").replace(/[.!]$/, "");
+  const dateOnly = value.replace(/^(?:deliver(?:y)?\s+)?(?:by|on)\s+/i, "");
+  const shortDate = target.category === "timeline" && dateMentions(dateOnly).find((date) => date.quote === dateOnly && date.year === null);
   const ordinal = /^(?:the\s+)?(first|second)(?:\s+(?:option|alternative|one))?$/i.exec(value)?.[1].toLowerCase();
   const visibleOrdinal = ordinal && question.text.startsWith("Which commitment applies:") && candidates.length === 2 &&
     candidates.every(({ index }, position) => index === position) ? (ordinal === "first" ? 0 : 1) : undefined;

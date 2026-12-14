@@ -1,5 +1,14 @@
 # Round 3 progress
 
+## Final Round 3 correctness hotfix · 14 December 2026
+
+Resolved two post-release correctness bugs discovered during manual evaluation while preserving all existing Round 3 work, Gemini settings, signing configuration, and provider protections:
+
+- **Duplicate questions after resolution (Bug A) & context-aware verification**: Unambiguous deterministic contextual answers grounded in the linked question, decision topic, established project context/roles, and exact answer span (`below 10`, `less than 10`, `under 10 units`, `10 or below`, `admin`, `admin users`, `email`, `80000`, `10 march`, `yes it is optional`, `Name, SKU, price, quantity, category`) resolve with `availability: "deterministic"` and `needsAudit: false` without unnecessary AI calls, preventing LLM `partial`/`unsupported`/`not_verified` rejections (`Needs evidence review`) or duplicate confirmation questions while keeping strict vs inclusive thresholds, ambiguous/contradictory handling, and AI-proposed audit verification intact.
+- **Redundant permission-conflict deduplication**: Folded duplicate unclear/missing permission-conflict rows and overlapping role-list model conflicts into the single canonical `conflict-request-permission-*` decision so incompatible permission statements produce one question and retire cleanly upon resolution.
+- **Optional-feature confirmations (Bug B)**: Improved multi-clause/multi-span explicit non-current scope recovery in `groundDecision` and `completeCoverage`, added question-aware interpretation distinguishing optional confirmation, current-release inclusion, exclusion, future deferral, and ambiguous `no`, and updated `buildBrief` to pass `sources` to `isNonCurrentScope`.
+- **Compound requirement decomposition & source coverage consistency**: Ordered `reconcileQualifiedPermissions` before generalized `atomicClauseActions` decomposition in `completeCoverage`, prevented compound/grouped rows and `track stock levels` wording from suppressing independent tracking/alert actions or `stock-threshold`/`alert-recipients`/`alert-channel` planning gaps, and enabled `supersededPermissionGrant`/`redundantActionAliases` to retire grouped compound rows cleanly once all atomic actions are supported.
+
 ## Final release candidate · 14 December 2026
 
 The candidate includes the three improvements listed in the [Round 2 submission](ROUND2_SUBMISSION.md#planned-round-3-improvements) and adds follow-up coverage for contextual short answers, independent conflicts, conservative verification and in-tab recovery. The workspace preserves exact source text and displays normalized decisions separately. The final health regression addresses an invalid Gemini model name being reported as configured. The public Groq deployment and GitHub main were checked read-only. The final local candidate has yet to be published. [Testing](TESTING.md) · [Deployment](DEPLOYMENT.md)

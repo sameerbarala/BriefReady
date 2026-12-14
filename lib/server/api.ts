@@ -1,13 +1,16 @@
 import { clarificationContext, constrainClarificationPatch, localPlanningPatch } from "../clarification-scope";
 import { isEquivalentCommitment } from "../commitments";
-import { clarificationFollowUp, contextualClarification } from "../contextual-answer";
+import { clarificationFollowUp, contextualClarification, recordEquivalentAnswer } from "../contextual-answer";
+import { exactSpan } from "../coverage";
+import { approvedPermission, shortPermissionChoice } from "../permission-coverage";
+import { normalise } from "../decisions";
 import { createHash, randomUUID } from "node:crypto";
 import { conflictChoices, explicitCommitmentSelection, resolveConflict, revisableDecisions } from "../conflict-resolution";
 import { reconcileVerifiedDecisions } from "../reconciliation";
 import { z } from "zod";
 import { applyClarification, applyPermissionCorrection, deriveAnalysis, initialSnapshot, type AnalysisSnapshot } from "../analysis";
 import {
-  awaitingSourceVerification, clarificationInputSchema, conflictActionSchema, MAX_ANSWER, MAX_CLARIFICATIONS, MAX_REQUEST, projectRequestSchema, verificationActionSchema, type Source,
+  awaitingSourceVerification, clarificationInputSchema, conflictActionSchema, MAX_ANSWER, MAX_CLARIFICATIONS, MAX_REQUEST, projectRequestSchema, verificationActionSchema, verificationPending, type Source,
 } from "../models";
 import { AppError } from "./errors";
 import { extractionMessages } from "./prompt";
@@ -112,9 +115,12 @@ export function createApi(dependencies: Dependencies = live) {
         const result = await action(body, signal, secret, randomUUID(),
           (seconds) => { auditCooldown = seconds; }, () => { fallbackAttempted = true; });
         const headers = new Headers(uncacheable);
+        if (!analysis && body && typeof body === "object" && "revisionId" in body && typeof body.revisionId === "string") {
+          headers.set("X-BriefReady-Base-Revision", body.revisionId);
+        }
         if (auditCooldown !== undefined) headers.set("Retry-After", String(auditCooldown));
         if (fallbackAttempted) headers.set("X-BriefReady-Fallback", "groq");
-        if ("unchanged" in result) return Response.json({ unchangedCommitment: true }, { headers: uncacheable });
+        if ("unchanged" in result) return Response.json({ unchangedCommitment: true }, { headers });
         const snapshot = reconcileVerifiedDecisions(result);
         const expiresAt = stateExpiry();
         const state = sealState(snapshot, secret, expiresAt);
@@ -187,36 +193,60 @@ export function createApi(dependencies: Dependencies = live) {
       if (input.revisionId && (revisionId(signed) !== input.revisionId || signed.projectId !== input.projectId))
         throw new AppError("question_unavailable", 409, "This answer is for a different project revision. Review the current decision.");
       const prior = reconcileVerifiedDecisions(signed);
-      const source: Source = { id: `answer-${prior.clarifications.length + 1}`, kind: "clarification", questionId: input.questionId, text: input.answer };
-      if (prior.clarifications.at(-1)?.questionId === input.questionId &&
-          prior.clarifications.at(-1)?.text.trim() === input.answer.trim())
-        return prior;
       const revisionTarget = prior.requirements.find((row) => input.questionId === `revision-${row.id}` &&
         revisableDecisions(prior).includes(row.id));
-      const question = revisionTarget ? {
+      const recordedQuestion = prior.resolved.find(({ id, requirementId }) => revisionTarget
+        ? requirementId === revisionTarget.id : id === input.questionId);
+      const currentQuestion = deriveAnalysis(prior).questions.find(({ id, status }) => id === input.questionId && status === "open");
+      const contextualConflict = recordedQuestion && prior.conflicts.some(({ id, requirementIds }) =>
+        id.startsWith("conflict-contextual-") && requirementIds.includes(recordedQuestion.requirementId));
+      const question = (contextualConflict || revisionTarget?.contextual ? recordedQuestion : undefined) ?? (revisionTarget ? {
         id: input.questionId, status: "open" as const, text: "What change is the client proposing?",
         requirementId: revisionTarget.id, priority: "high" as const,
-      } : deriveAnalysis(prior).questions.find(({ id, status }) => id === input.questionId && status === "open");
+      } : currentQuestion ?? recordedQuestion);
+      const lastAnswer = prior.clarifications.findLast(({ questionId }) => questionId === (question?.id ?? input.questionId));
+      if (lastAnswer?.text.trim() === input.answer.trim()) return prior;
       if (!question) throw new AppError("question_unavailable", 409, "This question is no longer open. Choose an unresolved question.");
+      const source: Source = { id: `answer-${prior.clarifications.length + 1}`, kind: "clarification", questionId: question.id, text: input.answer };
+      const target = prior.requirements.find(({ id }) => id === question.requirementId);
+      if (!target || verificationPending(target))
+        throw new AppError("question_unavailable", 409, "Retry verification of the recorded evidence before sending another answer.");
       const adjudicated = prior.resolutions?.some(({ decisionId, alternatives }) =>
         decisionId === question.requirementId && alternatives.some(({ sourceId }) =>
           prior.clarifications.some((answer) => answer.id === sourceId && answer.questionId === question.id &&
             answer.text.trim() === input.answer.trim())));
-      if (revisionTarget && isEquivalentCommitment(revisionTarget, prior.sources, source))
+      if (revisionTarget && isEquivalentCommitment(revisionTarget, prior.sources, source)) {
+        const recorded = recordedQuestion && prior.clarifications.findLast(({ questionId, id }) => questionId === recordedQuestion.id &&
+          revisionTarget.evidence.slice(0, revisionTarget.currentEvidenceCount ?? revisionTarget.evidence.length).some(({ sourceId }) => sourceId === id));
+        const text = source.text.trim();
+        const span = exactSpan(source, text, source.text.indexOf(text));
+        if (input.revisionId && target.semanticAudit?.verdict === "supported" && recordedQuestion && recorded && span && recorded.text.trim() !== text &&
+            prior.clarifications.length < MAX_CLARIFICATIONS) {
+          return recordEquivalentAnswer(prior, { ...source, questionId: recordedQuestion.id }, recordedQuestion, target, span);
+        }
         return { unchanged: true as const };
+      }
       if (adjudicated) return prior;
-      const lastAnswer = prior.clarifications.at(-1);
-      if (lastAnswer?.questionId === question.id && lastAnswer.text.trim() === input.answer.trim()) return prior;
       if (prior.clarifications.length >= MAX_CLARIFICATIONS) throw new AppError("clarification_limit", 422, "This session has reached its clarification limit. Export the brief before starting a new analysis.");
+      if (!revisionTarget && !currentQuestion && !target.contextual) {
+        const text = source.text.trim();
+        const span = exactSpan(source, text, source.text.indexOf(text));
+        const permission = span && approvedPermission(target) && shortPermissionChoice(span, target.evidence, question.text);
+        if (input.revisionId && span && target.status === "confirmed" && target.semanticAudit?.verdict === "supported" &&
+            (isEquivalentCommitment(target, prior.sources, source) ||
+            permission && normalise(permission.description) === normalise(target.description)))
+          return recordEquivalentAnswer(prior, source, question, target, span);
+        throw new AppError("question_unavailable", 409, "This question is no longer open. Choose an unresolved question.");
+      }
       const permission = applyPermissionCorrection(prior, source, question);
       if (permission) return permission;
-      const target = prior.requirements.find(({ id }) => id === question.requirementId)!;
       const selection = explicitCommitmentSelection(prior, target, source, question);
       if (selection) return auditSnapshot(selection, undefined, signal, prior);
-      const contextual = !revisionTarget && contextualClarification(prior, source, question, target);
+      const contextual = (!revisionTarget || target.contextual) && contextualClarification(prior, source, question, target);
       if (contextual) return contextual.needsAudit
         ? auditSnapshot(contextual.state, dependencies.provider(correlationId, onFallback), signal, prior, onCooldown, source.id)
         : contextual.state;
+      if (contextualConflict) throw new AppError("conflict_unavailable", 409, "Choose an existing alternative using ‘Use’ followed by its wording.");
       const provider = dependencies.provider(correlationId, onFallback);
       let output = localPlanningPatch(target, source);
       if (!output) {

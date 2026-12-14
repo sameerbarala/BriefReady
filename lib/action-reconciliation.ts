@@ -1,4 +1,5 @@
-import { clauses, evidenceConcern } from "./coverage";
+import { atomicClauseActions, clauses, evidenceConcern } from "./coverage";
+import { normalise } from "./decisions";
 import { verifyEvidence } from "./evidence";
 import type { Evidence, Requirement, Source } from "./models";
 import { permissionActionClaim } from "./permission-coverage";
@@ -84,6 +85,37 @@ export function redundantActionAliases(
       surviving.length > 0 &&
       row.evidence.every((span) => surviving.every(({ sourceId }) => sourceId === span.sourceId));
     if (identicalSpans || distinctAtomicSpans) retired.set(row.id, canonical[0]!.id);
+  }
+  for (const row of rows) {
+    if (retired.has(row.id) || protectedIds.has(row.id) || !categories.has(row.category) ||
+        row.intent !== "required" || row.scopeQualifier || row.commitmentDisplay ||
+        row.status === "missing" || row.currentEvidenceCount || row.question.trim() ||
+        (row.semanticAudit && independentAuditIssues.has(row.semanticAudit.issue)) || !row.evidence.length) continue;
+    const trimmed = row.description.trim().replace(/[.!]$/, "");
+    const leadPerm = permissionActionClaim(row.description, true);
+    const trailingText = leadPerm ? trimmed.slice(leadPerm.matchedLength) : trimmed;
+    const segments = trailingText.split(/\s*(?:,\s*(?:and\s+)?|\s+and\s+)\s*/i).map((part) => part.trim()).filter(Boolean);
+    if (!leadPerm && segments.length < 2) continue;
+    const atomicTrailing = segments.every((segment) => {
+      const found = atomicClauseActions(segment);
+      return found.length === 1 && normalise(found[0]) === normalise(segment);
+    });
+    if (!atomicTrailing) continue;
+    const permTargets = leadPerm ? leadPerm.actions.map((action) => verified.find((candidate) => {
+      const other = candidate.id !== row.id && !retired.has(candidate.id) && proof.get(candidate.id);
+      return other && other.actions.length === 1 && other.actor === leadPerm.actor &&
+        other.object === leadPerm.object && other.actions[0] === action;
+    })) : [];
+    const trailingTargets = segments.map((segment) => verified.find((candidate) =>
+      candidate.id !== row.id && !retired.has(candidate.id) &&
+      categories.has(candidate.category) && candidate.intent === "required" &&
+      normalise(candidate.description) === normalise(segment) &&
+      row.evidence.every((span) => candidate.evidence.some((kept) => encloses(kept, span)))));
+    const allTargets = [...permTargets, ...trailingTargets];
+    if (allTargets.length >= 2 && allTargets.every((candidate) => candidate !== undefined) &&
+        row.evidence.every((span) => allTargets.some((candidate) => candidate!.evidence.some((kept) => encloses(kept, span))))) {
+      retired.set(row.id, allTargets[0]!.id);
+    }
   }
   return retired;
 }

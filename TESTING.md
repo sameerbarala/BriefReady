@@ -1,5 +1,15 @@
 # Verification report
 
+## Final Round 3 correctness hotfix · 14 December 2026
+
+Verified on Node.js v26.13.1 against the local Webpack production build with mocked providers and desktop Chromium plus Pixel 7 mobile emulation. All opt-in live provider tests remained skipped.
+
+- Added `tests/urgent-hotfix-contextual.test.ts` (4 Vitest cases) covering the `below 10` on `"At what stock level should an alert trigger?"` reproduction (`Needs evidence review` prevention and zero unnecessary clarification AI calls), all 11 natural answer variations (`below 10`, `less than 10`, `under 10 units`, `10 or below`, `admin`, `admin users`, `email`, `80000`, `10 march`, `yes it is optional`, `Name, SKU, price, quantity, category`), strict vs inclusive threshold semantics, cross-domain ambiguous/repeated/contradictory/unknown answers, and redundant permission-conflict question deduplication.
+- Added `tests/round3-hotfix-regressions.test.ts` (9 Vitest cases) covering Bug A (duplicate recipient question prevention), Bug B (initial optional/future clause recovery across multi-clause extractions, `yes it is optional` confirmation, distinction among optional/required/excluded/future/ambiguous `no`), the mandatory 7-answer `inventory107` regression (`admin`, `80000`, `10 march`, `below 10`, `Name, SKU, price, quantity, category`, `admin`, `email`), and cross-domain scenarios across e-commerce, education, healthcare scheduling, booking portals, and internal business apps.
+- Added `tests/compound-coverage.test.ts` (8 Vitest cases) covering grouped compound requirements containing both conflicting permissions and non-conflicting tracking/alert actions across inventory management, booking systems, e-commerce, employee management, and healthcare scheduling, as well as omitted actions, overbroad model conflicts, and non-permission grouped tracking/alert rows.
+- Added `tests/e2e/round3-hotfix.spec.ts` (desktop and Pixel 7 mobile Playwright cases) covering the full 7-answer `inventory107` browser workflow, grouped compound decomposition in the UI, zero duplicate or optional confirmation questions, tab refresh recovery, dependencies, checklist, history, Markdown download, document preview, and PDF export.
+- Verified zero horizontal overflow on desktop (`1440x900`) and mobile (`Pixel 7`) workspace views and confirmed `GET /api/health` without upstream provider calls.
+
 ## Round 3 release verification · 14 December 2026
 
 The release review used Node.js 22.24.0, the existing installed dependencies and an isolated copy of the working tree. Playwright used installed Chrome against the production Webpack build with desktop Chromium and Pixel 7 emulation. All opt-in tests were disabled.

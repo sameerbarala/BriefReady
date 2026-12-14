@@ -54,7 +54,7 @@ function statementParts(text: string) {
     }
     parts.push({ text: clause.text.slice(start), start: clause.start + start });
   }
-  return parts;
+  return parts.filter(({ text }) => /\S/.test(text));
 }
 
 function statements(source: Source): Statement[] {
@@ -261,7 +261,14 @@ export function isEquivalentCommitment(row: Requirement, sources: Source[], answ
   if (!span) return false;
   const supplied = adjudicableCommitment(row, span, [answer], true);
   const effective = adjudicableCommitment(row, active, sources, true);
-  return Boolean(supplied && effective && sameCommitment(supplied.values, effective.values));
+  if (supplied && effective) return sameCommitment(supplied.values, effective.values);
+  const date = effective?.values[0];
+  if (row.category !== "timeline" || effective?.values.length !== 1 || !date || "unit" in date) return false;
+  const short = text.replace(/^(?:please )?use\s+/i, "").replace(/[.!]$/, "");
+  const shorthand = dateMentions(short).find(({ quote, year }) => quote === short && year === null);
+  if (!shorthand || datesDisagree(shorthand, date)) return false;
+  return !row.evidence.some(({ quote }) => dateMentions(quote).some((other) =>
+    other.year !== null && !datesDisagree(shorthand, other) && datesDisagree(other, date)));
 }
 
 export function adjudicableCommitment(row: Requirement, span: Evidence, sources: Source[], proposed = false, currencyContext?: { unit?: string }) {

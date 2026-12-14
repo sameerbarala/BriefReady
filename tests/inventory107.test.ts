@@ -86,7 +86,7 @@ it("reconciles the requested inventory fixture and keeps work blocked until its 
   await answer(requirementFor("alert-channel").id, "Email.");
   expect(alert(state)?.status).toBe("ready");
   expect(provider.extract).toHaveBeenCalledTimes(2);
-  expect(provider.audit).toHaveBeenCalledTimes(5);
+  expect(provider.audit).toHaveBeenCalledTimes(2);
   expect(state.brief.markdown).toContain("₹80,000");
   expect(state.brief.markdown).toContain("10 March 2027");
 });

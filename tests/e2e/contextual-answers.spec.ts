@@ -48,7 +48,7 @@ test("records short answers, displays exact evidence and exports the interpreted
   await expect(page.locator(".recorded-answers")).toContainText("What exact amount and currency should we record for this budget?");
   await answer(/project budget/i, "80000");
   await answer(/stock level/i, "Below 10 units");
-  expect([extractions, audits]).toEqual([1, 2]);
+  expect([extractions, audits]).toEqual([1, 1]);
 
   await tab("Requirements").click();
   await page.getByRole("button", { name: /80000.*Client answer/ }).click();

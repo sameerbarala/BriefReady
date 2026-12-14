@@ -10,6 +10,8 @@ Free-tier capacity, available models and provider policy are external. The proce
 
 Master Prompt 10, verified locally on Node.js 22.24.0. Live provider measurements require a separate opt-in and available organization quota.
 
+In the Final Round 3 correctness hotfix, deterministically interpreted contextual answers matching the signed question, decision topic, and established project context (`threshold`, `recipients`, `channel`, `fields`, `scope`) resolve with `availability: "deterministic"` (`verdict: "supported"`, `needsAudit: false`) without unnecessary AI calls, while preserving all input validation, strict vs inclusive threshold semantics, uncertain/ambiguous handling, conflict detection, and Semantic Evidence Auditor checks on free-form or AI-proposed interpretations (plus defense-in-depth `isDeterministicContextualMatch` corroboration in `auditSnapshot`).
+
 ## Incident evidence
 
 The December 12 Groq dashboard figures supplied with the request show 149 GPT-OSS 120B requests and approximately 300,500 total tokens, including 30,200 cached input, 179,600 uncached input and 90,800 output. The displayed 529-second delay is consistent with the old adapter's forwarding of a numeric upstream HTTP 429 Retry-After. The incident response body, quota headers and corresponding accounting window were unavailable. Aggregate dashboard usage cannot distinguish RPM, TPM, RPD or TPD as the first exhausted limit. Master Prompt 9.1 also recorded live validation errors. The historical results do not establish whether those errors began with constrained decoding, provider schema validation or the application's stricter validation.

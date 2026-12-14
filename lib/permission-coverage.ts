@@ -3,7 +3,7 @@ import { verifyEvidence } from "./evidence";
 import type { Conflict, Evidence, Requirement, Source } from "./models";
 import { normalise } from "./decisions";
 
-const verbs = "add|update|delete|create|edit|remove|cancel|approve|manage|view|publish";
+const verbs = "add|update|delete|create|edit|remove|cancel|approve|manage|view|publish|schedule|reschedule|book|reject|assign|archive";
 const actionTerms: Record<string, RegExp> = {
   add: /\b(?:add(?:s|ed|ing)?|addition)\b/i,
   update: /\b(?:updat(?:e[sd]?|ing)|updates?)\b/i,
@@ -16,16 +16,23 @@ const actionTerms: Record<string, RegExp> = {
   manage: /\bmanag(?:e[sd]?|ing|ement)\b/i,
   view: /\bview(?:s|ed|ing)?\b/i,
   publish: /\b(?:publish(?:es|ed|ing)?|publication)\b/i,
+  schedule: /\bschedul(?:e[sd]?|ing)\b/i,
+  reschedule: /\breschedul(?:e[sd]?|ing)\b/i,
+  book: /\bbook(?:s|ed|ing|ings)?\b/i,
+  reject: /\breject(?:s|ed|ing|ion)?\b/i,
+  assign: /\bassign(?:s|ed|ing|ment)?\b/i,
+  archive: /\barchiv(?:e[sd]?|ing)\b/i,
 };
-const broad = new RegExp(`^(?:the (?:system|application|app|platform|portal|website) must allow (.+?) to|(.+?) (?:can|may|must be able to)) ((?:(?:${verbs})(?:, |,? and ))+)(${verbs}) ([\\w -]+?)(?=,| and [a-z]+ |[.!]|$)`, "i");
+const broad = new RegExp(`^(?:(?:the (?:system|application|app|platform|portal|website|store|scheduler|service|tool) (?:must|should|will|needs? to)\\s+allow|the (?:system|application|app|platform|portal|website|store|scheduler|service|tool)\\s+allows|allow)\\s+(.+?)\\s+to|(.+?)\\s+(?:can|may|(?:must|should|will) be able to))\\s+((?:(?:${verbs})(?:,\\s*|,?\\s+and\\s+))+)(${verbs})\\s+([\\w -]+?)(?=,|\\s+and\\s+[a-z]+\\s+|[.!]|$)`, "i");
 export const isCompoundPermissionText = (text: string) => broad.test(text) || (permissionActionClaim(text, true)?.actions.length ?? 0) > 1;
-const restriction = new RegExp(`^only ([\\w -]+?) (?:can|may|(?:are|is) (?:permitted|allowed|authorized) to) (${verbs}) ([\\w -]+)[.!]?$`, "i");
+const restriction = new RegExp(`^only ([\\w -]+?) (?:can|may|(?:are|is|(?:must|should|will) be) (?:permitted|allowed|authorized) to) (${verbs}) ([\\w -]+)[.!]?$`, "i");
 const exclusiveActor = new RegExp(`^([\\w -]+?) alone (?:can|may) (${verbs}) ([\\w -]+)[.!]?$`, "i");
 const passiveActions: Record<string, string> = {
   added: "add", updated: "update", deleted: "delete", created: "create", edited: "edit", removed: "remove",
   cancelled: "cancel", canceled: "cancel", approved: "approve", viewed: "view", published: "publish",
+  scheduled: "schedule", rescheduled: "reschedule", booked: "book", rejected: "reject", assigned: "assign", archived: "archive",
 };
-const passiveRestriction = new RegExp(`^([\\w -]+?) (?:may|can) (?:only be|be) (${Object.keys(passiveActions).join("|")}) (?:only )?by ([\\w -]+)[.!]?$`, "i");
+const passiveRestriction = new RegExp(`^([\\w -]+?) (?:may|can|must|should|will) (?:only be|be) (${Object.keys(passiveActions).join("|")}) (?:only )?by ([\\w -]+)[.!]?$`, "i");
 
 function exactRestriction(text: string) {
   const direct = text.match(restriction) ?? text.match(exclusiveActor);
@@ -41,7 +48,7 @@ export const role = (text: string) => normalise(text).replace(/\b(?:administrato
   .replace(/ (?:users?|roles?)$/, "")
   .replace(/^the /, "");
 
-const actionGrant = new RegExp(`^(?:(?:the (?:system|application|app|platform|portal|website) (?:must|should) )?allow (.+?) to|(.+?) (?:can|must be able to)) ((?:(?:${verbs})(?:, |,? and ))*)(${verbs}) ([\\w -]+?)(?=,| and [a-z]+ |[.!]|$)`, "i");
+const actionGrant = new RegExp(`^(?:(?:(?:the (?:system|application|app|platform|portal|website|store|scheduler|service|tool) (?:must|should|will|needs? to)\\s+)?allow|the (?:system|application|app|platform|portal|website|store|scheduler|service|tool)\\s+allows)\\s+(.+?)\\s+to|(.+?)\\s+(?:can|(?:must|should|will) be able to))\\s+((?:(?:${verbs})(?:,\\s*|,?\\s+and\\s+))*)(${verbs})\\s+([\\w -]+?)(?=,|\\s+and\\s+[a-z]+\\s+|[.!]|$)`, "i");
 const qualification = /\b(?:only|not|no|if|unless|except|when(?:ever)?|until|before|after|during|while|provided|depending|subject to|with|without|under|above|below|through|via|using|at most|at least|up to|optional|previously|originally|instead|either|or)\b|\d/i;
 
 export function permissionActionClaim(text: string, sourceClause = false) {
@@ -52,7 +59,7 @@ export function permissionActionClaim(text: string, sourceClause = false) {
   const actor = allowed ?? subject;
   if (!/^[\w -]{1,45}$/.test(actor) || /\band\b/i.test(actor)) return;
   const actions = [...leading.matchAll(new RegExp(`\\b(?:${verbs})\\b`, "gi"))].map(([verb]) => verb.toLowerCase());
-  return { actor: role(actor), object: normalise(object), actions: [...new Set([...actions, last.toLowerCase()])] };
+  return { actor: role(actor), object: normalise(object), actions: [...new Set([...actions, last.toLowerCase()])], matchedLength: match[0].length };
 }
 
 function qualifiedPermissions(spans: Evidence[]) {
@@ -351,9 +358,23 @@ export function freshPermissionConflicts(rows: Requirement[], spans: Evidence[],
 
 export function supersededPermissionGrant(row: Requirement, description: string, sources: Source[], rows: Requirement[]) {
   const restriction = exactRestriction(description);
-  const claim = permissionActionClaim(row.description);
+  const fullClaim = permissionActionClaim(row.description);
+  const partialClaim = !fullClaim ? permissionActionClaim(row.description, true) : undefined;
+  const claim = fullClaim ?? partialClaim;
   if (!restriction || !claim || !row.evidence.length ||
       row.intent !== "required" || row.scopeQualifier || row.currentEvidenceCount) return false;
+  if (partialClaim) {
+    const trailing = row.description.trim().replace(/[.!]$/, "").slice(partialClaim.matchedLength)
+      .split(/\s*(?:,\s*(?:and\s+)?|\s+and\s+)\s*/i).map((item) => item.trim()).filter(Boolean);
+    const trailingCovered = trailing.length > 0 && trailing.every((item) => rows.some((candidate) =>
+      candidate.id !== row.id && candidate.status === "confirmed" && candidate.intent === "required" &&
+      !candidate.scopeQualifier && !candidate.reviewReason &&
+      (!candidate.semanticAudit || candidate.semanticAudit.verdict === "supported") &&
+      normalise(candidate.description) === normalise(item) &&
+      row.evidence.every((span) => candidate.evidence.some((other) => other.sourceId === span.sourceId &&
+        other.start <= span.start && other.end >= span.end))));
+    if (!trailingCovered) return false;
+  }
   const [, actor, verb, object] = restriction;
   const action = verb.toLowerCase();
   const preserved = (other: string) => rows.some((candidate) => {
@@ -374,6 +395,23 @@ export function supersededPermissionGrant(row: Requirement, description: string,
       const grant = permissionActionClaim(context.text, true);
       return grant?.actor === claim.actor && grant.object === claim.object && claim.actions.every((action) => grant.actions.includes(action));
     });
+}
+
+export function redundantPermissionConflictRow(row: Requirement, subject: string, spans: Evidence[]) {
+  const [verb, ...rest] = subject.split(" ");
+  const term = actionTerms[verb];
+  if (!term || !rest.length) return false;
+  const objectWords = rest.join(" ").replace(/s$/, "");
+  const combined = `${row.description} ${row.question}`;
+  const matchesAction = term.test(combined) && normalise(combined).includes(objectWords);
+  if (!matchesAction) return false;
+  // Never fold multi-action compound grants or unrelated confirmed actions.
+  const grant = permissionActionClaim(row.description, true);
+  if (grant && grant.actions.some((other) => other !== verb)) return false;
+  if (row.status !== "missing" && !row.evidence.some((evidence) => spans.some((span) => overlap(evidence, span)))) return false;
+  return row.status === "missing" || row.status === "unclear" || Boolean(row.question.trim()) ||
+    row.semanticAudit?.issue === "permission" || Boolean(exactRestriction(row.description)) ||
+    /\b(?:only|restrict\w*|allow\w*|permit\w*|permission|role|who|should\b.+\b(?:allow\w*|permit\w*|can|may))\b/i.test(combined);
 }
 
 export function historicalPermissionClaim(row: Requirement, current: Requirement[], context: Evidence[]) {

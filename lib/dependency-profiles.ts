@@ -190,7 +190,7 @@ export function buildDependencyGraph(requirements: readonly Requirement[], pendi
     if (nodes.size + 3 > graphLimits.nodes || edges.size + 2 > graphLimits.edges || nodes.has(from) || row.intent !== "required" ||
         row.semanticAudit?.verdict === "unsupported" || row.semanticAudit?.verdict === "partial" ||
         !delivery.some((category) => category === row.category) || !currentQuotes(row).length) continue;
-    const action = /\b(?:add|create|update|edit|delete|remove|cancel|approve|publish|track)\b/i.exec(row.description)?.[0];
+    const action = /\b(?:add|create|update|edit|delete|remove|cancel|approve|publish|track|monitor|schedule|reschedule|book|assign|archive)\b/i.exec(row.description)?.[0];
     if (!action || !currentQuotes(row).some(({ quote }) => !contentReference.test(quote) &&
         new RegExp(`\\b${action}\\b`, "i").test(quote))) continue;
     const plan = `activity:implement-${row.id}`;

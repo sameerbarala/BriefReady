@@ -174,5 +174,8 @@ export function verificationPending(row: Requirement) {
 }
 
 export function awaitingSourceVerification(row: Requirement, sourceId: string) {
-  return verificationPending(row) && row.evidence.slice(0, row.currentEvidenceCount ?? row.evidence.length).some((span) => span.sourceId === sourceId);
+  if (!verificationPending(row)) return false;
+  const active = row.evidence.slice(0, row.currentEvidenceCount ?? row.evidence.length);
+  const answer = active.find(({ sourceId }) => sourceId !== "request");
+  return (answer?.sourceId ?? active[0]?.sourceId) === sourceId;
 }

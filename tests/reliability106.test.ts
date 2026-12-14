@@ -208,10 +208,10 @@ it("keeps optional and future clauses out of current risks and retires a separat
 });
 
 it.each([
-  [/At what stock level/i, "Send a low-stock alert when stock is at or below 10 units."],
-  [/Which users should receive/i, recipientCorrection],
-  [/How should low-stock alerts/i, channelCorrection],
-] as const)("locally prepares a grounded patch for %s and independently audits it", async (topic, answer) => {
+  [/At what stock level/i, "Send a low-stock alert when stock is at or below 10 units.", "deterministic", 1],
+  [/Which users should receive/i, recipientCorrection, "completed", 2],
+  [/How should low-stock alerts/i, channelCorrection, "completed", 2],
+] as const)("locally prepares a grounded patch for %s with %s verification", async (topic, answer, availability, expectedAudits) => {
   const extract = vi.fn(async () => disputedExtraction);
   const audit = vi.fn(auditSupported);
   const api = createApi({ ...settings, provider: () => ({ extract, audit }) });
@@ -221,11 +221,11 @@ it.each([
   expect(next.conflicts).toEqual(initial.conflicts);
   expect(next.clarifications).toEqual([expect.objectContaining({ outcome: "resolved", text: answer })]);
   expect(next.requirements.find(({ id }) => id === question.requirementId)).toMatchObject({
-    status: "confirmed", semanticAudit: { availability: "completed", verdict: "supported" },
+    status: "confirmed", semanticAudit: expect.objectContaining({ availability, verdict: "supported" }),
     evidence: [expect.objectContaining({ sourceId: "answer-1", quote: answer })],
   });
   expect(extract).toHaveBeenCalledTimes(1);
-  expect(audit).toHaveBeenCalledTimes(2);
+  expect(audit).toHaveBeenCalledTimes(expectedAudits);
 });
 
 it("keeps a separate grant when a short matching quote has trailing scope", () => {

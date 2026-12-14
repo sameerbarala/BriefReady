@@ -3,7 +3,7 @@ import type { Requirement } from "./models";
 const product = /\b(?:products?|items?|catalog(?:ue)?)\b/i;
 const alert = /\b(?:low[ -]stock|stock|inventory)\b.{0,65}\b(?:alerts?|notif\w*)\b|\b(?:alerts?|notif\w*)\b.{0,65}\b(?:low[ -]stock|stock|inventory)\b/i;
 const stockCondition = /\bstock (?:thresholds?|falls? below|drops? below|reaches?|at or below)|\breorder points?\b/i;
-const threshold = /\b(?:thresholds?|reorder points?|stock levels?|how (?:low|many)|trigger\w*|drops? below|falls? below)\b/i;
+const threshold = /\b(?:thresholds?|reorder points?|(?<!\btrack(?:ing)? |\bmonitor(?:ing)? )stock levels?|how (?:low|many)|trigger\w*|drops? below|falls? below)\b/i;
 const recipients = /\b(?:recipients?|who(?:m)?|which (?:staff|users?|roles?|managers?|teams?)|who gets)\b/i;
 const channels = /\b(?:delivery (?:methods?|channels?)|channels?|medium|via|by what method|how (?:should|will|are) .{0,80}(?:delivered|sent|notifi\w*)|e-?mail|sms|push|in[- ]app)\b/i;
 
@@ -80,7 +80,7 @@ export const isProductRecordWork = (text: string) => product.test(text) &&
   /\b(?:add|create|update|edit|maintain|manage|catalog(?:ue)? management)\w*\b/i.test(text);
 
 export function planningDecisionTopics(row: Requirement): PlanningTopic[] {
-  if (row.intent !== "required" && row.intent !== "undecided") return [];
+  if ((row.intent !== "required" && row.intent !== "undecided") || row.semanticAudit?.issue === "permission") return [];
   const text = `${row.description} ${row.question}`;
   const identified = planningTopics(text);
   if (row.status !== "confirmed") return identified;
