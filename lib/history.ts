@@ -14,9 +14,9 @@ const snapshotSchema = analysisSchema.omit({ state: true, sources: true, project
 const parseSnapshot = snapshotSchema.strip();
 const revisionSchema = z.strictObject({
   id: z.uuid(), number: z.number().int().positive(), parentId: z.uuid().nullable(),
-  created: z.iso.datetime(), origin: z.enum(["Initial analysis", "Client clarification", "Conflict accepted", "Conflict rejected"]),
+  created: z.iso.datetime(), origin: z.enum(["Initial analysis", "Client clarification", "Request verification", "Answer verification", "Conflict accepted", "Conflict rejected"]),
   snapshot: snapshotSchema, sourceIds: z.array(z.string()).max(9),
-  draft: draftSchema, done: z.array(z.string()).max(300),
+  answerId: z.string().regex(/^answer-\d+$/).optional(), draft: draftSchema, done: z.array(z.string()).max(300),
 });
 const historySchema = z.strictObject({
   projectId: z.uuid(), sources: z.array(sourceSchema).max(9),
@@ -30,7 +30,7 @@ const historySchema = z.strictObject({
     const parent = revisions[index - 1];
     if (revision.number !== index + 1 || revision.parentId !== (parent?.id ?? null) ||
         (parent && parent.created > revision.created) || ids.has(revision.id) ||
-        revision.sourceIds[0] !== "request" || revision.sourceIds.some((id, position) => id !== sources[position]?.id) ||
+        revision.sourceIds[0] !== "request" || (revision.answerId && !revision.sourceIds.includes(revision.answerId)) || revision.sourceIds.some((id, position) => id !== sources[position]?.id) ||
         parent?.sourceIds.some((id, position) => revision.sourceIds[position] !== id)) {
       ctx.addIssue({ code: "custom", message: "Invalid revision chain" });
     }
@@ -126,7 +126,7 @@ export function compareSnapshots(before: Snapshot | undefined, after: Snapshot) 
 }
 
 export function recordRevision(history: ProjectHistory | null, result: AnalysisResult, origin: Revision["origin"],
-  draft: string | null, done: string[]): ProjectHistory {
+  draft: string | null, done: string[], answerId?: string): ProjectHistory {
   const { sources } = result;
   const projectId = result.projectId ?? history?.projectId ?? crypto.randomUUID();
   const snapshot = parseSnapshot.parse(result);
@@ -144,7 +144,7 @@ export function recordRevision(history: ProjectHistory | null, result: AnalysisR
   const revision = freeze({
     id: crypto.randomUUID(), number: (parent?.number ?? 0) + 1, parentId: parent?.id ?? null,
     created: [parent?.created ?? "", new Date().toISOString()].sort()[1],
-    origin, snapshot: structuredClone(snapshot), sourceIds: sources.map(({ id }) => id), draft, done: [...done],
+    origin, snapshot: structuredClone(snapshot), sourceIds: sources.map(({ id }) => id), ...(answerId && { answerId }), draft, done: [...done],
   });
   return { projectId, sources: sourceIndex, revisions: [...(sameProject ? history.revisions : []), revision] };
 }

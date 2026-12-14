@@ -8,9 +8,13 @@ import { configuredProvider } from "../lib/server/provider";
 
 it.runIf(["basic", "dispute"].includes(process.env.BRIEFREADY_ROUND3_SMOKE ?? ""))("runs both local API handlers with live Groq", async () => {
   let calls = 0;
+  let quotaHit = false;
   const provider = configuredProvider({ ...process.env, LLM_PROVIDER: "groq" }, async (...args) => {
+    if (quotaHit || calls >= 6) throw new Error("Live verification request budget exhausted.");
     calls++;
-    return fetch(...args);
+    const response = await fetch(...args);
+    quotaHit = response.status === 429;
+    return response;
   });
   const api = createApi({ provider: () => provider, guard: () => {}, secret: () => "fictional-smoke-fixture" });
   const report: unknown[] = [];
@@ -30,6 +34,7 @@ it.runIf(["basic", "dispute"].includes(process.env.BRIEFREADY_ROUND3_SMOKE ?? ""
         clarification: parsed.data.clarifications.at(-1)?.outcome,
       } : { failure: data }),
     });
+    if (quotaHit) throw new Error("Live verification stopped at the first provider 429.");
     return parsed.success ? parsed.data : null;
   }
   const basic = process.env.BRIEFREADY_ROUND3_SMOKE === "basic";

@@ -107,7 +107,7 @@ describe("classification and brief", () => {
     ]));
     expect(result.deliverables.map(({ description }) => description)).toEqual(["Build a dashboard"]);
     expect(result.requirements.find(({ key }) => key === "export")).toMatchObject({ status: "confirmed", intent: "optional" });
-    expect(result.requirements.find(({ key }) => key === "notifications")).toMatchObject({ status: "unclear", intent: "future" });
+    expect(result.requirements.find(({ key }) => key === "notifications")).toMatchObject({ status: "confirmed", intent: "future" });
   });
 
   it("strips invented quotes and all evidence attached to missing decisions", () => {

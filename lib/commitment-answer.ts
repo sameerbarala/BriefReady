@@ -1,6 +1,7 @@
 import { evidenceConcern, exactSpan, isInstructionEvidence } from "./coverage";
 import { dateMentions, datesDisagree, timelineTopic } from "./decisions";
 import type { Evidence, Source } from "./models";
+import { wordsToNumber } from "./number-words";
 
 export type AnswerTopic = { id: string; category: "budget" | "timeline" };
 type CalendarDate = ReturnType<typeof dateMentions>[number];
@@ -10,15 +11,24 @@ export type CommitmentAnswer = { evidence: Evidence; values: Value[]; display?: 
 
 const units: Record<string, string> = { "₹": "INR", RS: "INR", "$": "USD", "€": "EUR", "£": "GBP" };
 const symbols: Record<string, string> = { INR: "₹", USD: "$", EUR: "€", GBP: "£" };
-const unit = "[₹$€£]|INR|USD|EUR|GBP|Rs\\.?";
+const currencyCodes = new Set(Intl.supportedValuesOf("currency"));
+export const currencyToken = "[₹$€£]|[A-Z]{3}(?![A-Za-z])|Rs\\.?";
+const unit = currencyToken;
 const moneyPattern = new RegExp(`^(?:(${unit})\\s*)?(\\d{1,12}(?:,\\d{2,3})*(?:\\.\\d{1,2})?)(?:\\s*(k))?(?:\\s*(${unit}))?$`, "i");
-const unitOf = (value: string) => units[value.toUpperCase().replace(/\.$/, "")] ?? value.toUpperCase();
+export function currencyCode(value: string) {
+  const code = value.toUpperCase().replace(/\.$/, "");
+  return units[code] ?? (currencyCodes.has(code) ? code : undefined);
+}
 
 function money(text: string, inferred?: string): Money | undefined {
   const match = moneyPattern.exec(text.trim());
-  if (!match || (match[1] && match[4] && unitOf(match[1]) !== unitOf(match[4]))) return;
+  if (!match && inferred) {
+    const amount = wordsToNumber(text.trim());
+    if (amount !== undefined) return { unit: inferred, cents: BigInt(amount) * 100n };
+  }
+  if (!match || (match[1] && match[4] && currencyCode(match[1]) !== currencyCode(match[4]))) return;
   const currency = match[1] ?? match[4];
-  const knownUnit = currency ? unitOf(currency) : inferred;
+  const knownUnit = currency ? currencyCode(currency) : inferred;
   if (!knownUnit) return;
   const numeric = match[2];
   const [whole, fraction = ""] = numeric.replaceAll(",", "").split(".");
@@ -29,8 +39,9 @@ function money(text: string, inferred?: string): Money | undefined {
 }
 
 export function inferBudgetCurrency(evidence: Evidence[]) {
-  const pattern = new RegExp(`(?:${unit})(?=\\s*\\d)|(?<=\\d)\\s*(?:${unit})(?=\\b|$)`, "gi");
-  const found = new Set(evidence.flatMap(({ quote }) => [...quote.matchAll(pattern)].map(([value]) => unitOf(value.trim()))));
+  const pattern = new RegExp(`(?<![a-z])(?:${unit})(?=\\s*\\d)|(?<=\\d)\\s*(?:${unit})(?=\\b|$)`, "g");
+  const found = new Set(evidence.flatMap(({ quote }) => [...quote.matchAll(pattern)]
+    .map(([value]) => currencyCode(value.trim())).filter((code) => code !== undefined)));
   return found.size === 1 ? [...found][0] : undefined;
 }
 
@@ -113,9 +124,9 @@ export function answerCommitment(
       continue;
     }
     const parsed = values as Value[];
-    const display = topic.category === "budget" && !value.match(new RegExp(unit, "i"))
-      ? (parsed as Money[]).map(formatMoney).join("–")
-      : topic.category === "budget" && /\d\s*k\b/i.test(value) ? (parsed as Money[]).map(formatMoney).join("–") : undefined;
+    const display = topic.category === "budget" && (!moneyPattern.test(value) ||
+      !inferBudgetCurrency([{ ...span, quote: value }]) || /\d\s*k\b/i.test(value))
+      ? (parsed as Money[]).map(formatMoney).join("–") : undefined;
     seen.push({ evidence: span, values: parsed, display });
   }
   // Repeated equivalent confirmations are safe. In a correction, retain the first

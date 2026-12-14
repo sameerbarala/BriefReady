@@ -80,3 +80,17 @@ The targeted run took approximately 4.6 ms for two development fixtures and 8.5 
 ## Clarification consistency
 
 BR-017 reconciles verified decision aliases upstream of graph generation. Form fields and routing share the authoritative decision-facet matcher, so a stale cross-category alias cannot continue to block a verified prerequisite. Multiple distinct prerequisites retain their independent status. Exact source coverage also recovers a current gateway decision if the required online payment workflow has an explicitly undecided gateway and extraction labels the placeholder Future or Optional. BR-018 keeps gallery photo supply and post-launch maintenance separate. A known maintenance gap remains a client question while initial gallery population can be Ready with verified photo supply.
+
+## Workspace graph and list
+
+The focused graph distinguishes decision nodes and activity nodes with borders and a legend. Use the node picker, prerequisite and dependent columns, or the activity list to reach a node. On narrower screens the same neighborhood stacks vertically. The inspector continues to use validated nodes and edges for both modes. [Frontend redesign](FRONTEND_REDESIGN.md)
+
+## Reading a dependency plan
+
+Start with the readiness cards for what can be planned, then use the ranked client questions to see which answers affect the most activities. In the graph, **What comes first** and **What depends on this** frame the selected decision or activity. The activity list shows the actual decisions each item is waiting on. **Ready** describes decision readiness. Earlier activities may still need to finish.
+
+A direct blocker has an edge to the selected activity. For an indirect blocker, the detail panel shows one shortest chain of actual links from the decision through earlier steps to the selected activity. It uses the validated graph and leaves the engine’s blocker and readiness calculations in place.
+
+## Action-based planning
+
+An eligible required decision with a grounded record, workflow or tracking action can produce inferred implementation and verification nodes when a specialized profile does not already link it. Action IDs derive from decision IDs. The implementation activity depends on the decision, and verification depends on implementation. Unverified decisions remain review prerequisites. Product-entry actions can depend on an open product-fields decision, and stock alerts use the existing threshold and recipient prerequisite slots.

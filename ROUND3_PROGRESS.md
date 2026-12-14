@@ -1,5 +1,9 @@
 # Round 3 progress
 
+## Final release candidate · 14 December 2026
+
+The candidate includes the three improvements listed in the [Round 2 submission](ROUND2_SUBMISSION.md#planned-round-3-improvements) and adds follow-up coverage for contextual short answers, independent conflicts, conservative verification and in-tab recovery. The workspace preserves exact source text and displays normalized decisions separately. The final health regression addresses an invalid Gemini model name being reported as configured. The public Groq deployment and GitHub main were checked read-only. The final local candidate has yet to be published. [Testing](TESTING.md) · [Deployment](DEPLOYMENT.md)
+
 ## Round 2 baseline
 
 On 12 December 2026 (IST), the checkout began clean on `main` at `165cf0cc49f8f3728fb42166cb4356dd0384d635`. The local `origin/main` reference and a fresh read-only `git ls-remote origin refs/heads/main` both returned that exact commit. The relative history shows the BR-013 clarification fix at `165cf0c`, Round 2 submission documentation at `3640e33` and the prior hosted conflict patch at `70f704e`. The BR-013 commit contains the patch and verification notes reporting 188 Vitest and 16 Playwright passes. There is no submitted-commit tag or confirmed submission receipt in the checkout. The exact submitted commit remains unverified.
@@ -51,9 +55,9 @@ Final local verification on Node.js 22.24.0 passed ESLint, TypeScript, the produ
 
 The literal recovery rules cover common English forms. Indirect wording, compound quotes, historical or conditional context, and the bounded coverage budget can still leave gaps for review. A successful semantic audit measures only represented claims. [Defect and test details](TESTING.md)
 
-## Remaining Round 3 work
+## Status after the auditor milestone
 
-Versioned Brief History with Explicit Conflict Resolution remains a future phase. It can retain audited snapshots, link revisions using stable source and decision IDs, and recompute dependencies from the adjudicated snapshot. The [auditor design and evaluation](SEMANTIC_AUDITOR.md) document lists the measured errors, provider limits and reproduction commands.
+At the end of the auditor milestone, dependency planning and versioned history were still scheduled for the following phases. Their completed implementation and verification are recorded below. The [auditor design and evaluation](SEMANTIC_AUDITOR.md) document lists the measured errors, provider limits and reproduction commands.
 
 ## Requirement Dependency Engine
 
@@ -70,3 +74,15 @@ The history and conflict work starts from clean commit `5ce7916`, which includes
 ## Master Prompt 8.1
 
 BR-019 through BR-023 address source-backed budget qualifiers, evidence roles, repeat no-ops, preservation of approved commitments through sequential proposals, and duplicate contradiction explanations. Both local browser projects exercised the reported travel request with nine versions through two proposal decisions and two enquiry-form answers. [Version history](VERSION_HISTORY.md) · [Verification](TESTING.md)
+
+## Master Prompt 9
+
+The redesign starts from clean commit `0d31faf`. The local build adds grouped workspace navigation, an overview, search and category filtering, a quote inspector, a focused dependency graph, and a timeline with responsive comparisons. The existing evidence, signed conflict actions, version history and opt-in recovery still use the same data contracts. The local verification and remaining limits are recorded in the redesign report. [Frontend redesign](FRONTEND_REDESIGN.md) · [Verification](TESTING.md)
+
+## Master Prompt 9.1
+
+The exact travel-agency request drove corrections for future scope, checklist completeness, wording and the one-version history state. Ranked client questions, real blocker paths and responsive graph connectors were verified in the dependency follow-up. Browser checks also reproduced and corrected a refresh race when saving a project for the first time. [Implementation notes](FRONTEND_REDESIGN.md) · [Verification](TESTING.md)
+
+## Master Prompt 10.1
+
+The local follow-up addresses shared quotation leakage, omitted alert and tracking actions, unanswered inventory planning details and empty activity graphs for recognizable actions outside the earlier profiles. Explicit standalone permission disagreements use the question workflow and preserve prior sources. See [Architecture](ARCHITECTURE.md), [Testing](TESTING.md) and [Dependency engine](DEPENDENCY_ENGINE.md).

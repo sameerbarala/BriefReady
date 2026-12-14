@@ -10,10 +10,14 @@ const selection = process.env.BRIEFREADY_AUDIT_EVAL;
 it.runIf(selection === "held-out" || selection === "development")("evaluates frozen semantic labels against the configured provider", async () => {
   expect(process.env.GROQ_API_KEY).toBeTruthy();
   let calls = 0;
+  let quotaHit = false;
   const batches: { id: string; latencyMs: number }[] = [];
   const provider = configuredProvider({ ...process.env, LLM_PROVIDER: "groq" }, async (...args) => {
+    if (quotaHit || calls >= 12) throw new Error("Live verification request budget exhausted.");
     calls++;
-    return fetch(...args);
+    const response = await fetch(...args);
+    quotaHit = response.status === 429;
+    return response;
   });
   const actual: { id: string; expected: string; verdict: string; reason?: string }[] = [];
   for (const group of auditCases.filter(({ split }) => split === selection)) {
@@ -31,6 +35,7 @@ it.runIf(selection === "held-out" || selection === "development")("evaluates fro
     const start = performance.now();
     const result = await auditSnapshot({ title: group.id, summary: "", sources: [source], requirements,
       conflicts: [], clarifications: [], resolved: [] }, provider, new AbortController().signal);
+    if (quotaHit) throw new Error("Live verification stopped at the first provider 429.");
     batches.push({ id: group.id, latencyMs: Math.round(performance.now() - start) });
     result.requirements.forEach(({ id, semanticAudit }, index) => actual.push({
       id, expected: group.pairs[index][2], verdict: semanticAudit?.verdict ?? "not_verified", reason: semanticAudit?.explanation,

@@ -1,11 +1,13 @@
+import { clarificationContext, constrainClarificationPatch, localPlanningPatch } from "../clarification-scope";
 import { isEquivalentCommitment } from "../commitments";
-import { randomUUID } from "node:crypto";
-import { conflictChoices, resolveConflict, revisableDecisions } from "../conflict-resolution";
+import { clarificationFollowUp, contextualClarification } from "../contextual-answer";
+import { createHash, randomUUID } from "node:crypto";
+import { conflictChoices, explicitCommitmentSelection, resolveConflict, revisableDecisions } from "../conflict-resolution";
 import { reconcileVerifiedDecisions } from "../reconciliation";
 import { z } from "zod";
-import { applyClarification, deriveAnalysis, initialSnapshot, type AnalysisSnapshot } from "../analysis";
+import { applyClarification, applyPermissionCorrection, deriveAnalysis, initialSnapshot, type AnalysisSnapshot } from "../analysis";
 import {
-  clarificationInputSchema, conflictActionSchema, MAX_ANSWER, MAX_CLARIFICATIONS, MAX_REQUEST, projectRequestSchema, type Source,
+  awaitingSourceVerification, clarificationInputSchema, conflictActionSchema, MAX_ANSWER, MAX_CLARIFICATIONS, MAX_REQUEST, projectRequestSchema, verificationActionSchema, type Source,
 } from "../models";
 import { AppError } from "./errors";
 import { extractionMessages } from "./prompt";
@@ -82,21 +84,36 @@ function guard(request: Request) {
 }
 
 interface Dependencies {
-  provider: () => ModelProvider;
+  provider: (correlationId: string, onFallback: () => void) => ModelProvider;
   secret: () => string;
   guard: (request: Request) => void;
   timeouts?: { firstTimeout: number; retryTimeout: number };
 }
 
-const live: Dependencies = { provider: configuredProvider, secret: stateSigningSecret, guard };
+const live: Dependencies = { provider: (id, onFallback) => configuredProvider(process.env, fetch, id, onFallback), secret: stateSigningSecret, guard };
+
+function errorResponse(error: unknown, fallbackAttempted = false) {
+  const failure = error instanceof AppError ? error : new AppError("unexpected", 500, "BriefReady could not finish this analysis. Try again.", true);
+  return Response.json({ error: { code: failure.code, message: failure.message, retryable: failure.retryable } }, {
+    status: failure.status,
+    headers: { ...uncacheable, ...(fallbackAttempted && { "X-BriefReady-Fallback": "groq" }), ...(failure.retryAfter !== undefined && { "Retry-After": String(failure.retryAfter) }) },
+  });
+}
 
 export function createApi(dependencies: Dependencies = live) {
-  function route(action: (request: Request, secret: string) => Promise<AnalysisSnapshot | { unchanged: true }>) {
-    return async (request: Request) => {
+  function route(cap: number, analysis: boolean, action: (body: unknown, signal: AbortSignal, secret: string, correlationId: string,
+    onCooldown: (seconds: number) => void, onFallback: () => void) => Promise<AnalysisSnapshot | { unchanged: true }>) {
+    const inFlight = new Map<string, Promise<Response>>();
+    async function respond(body: unknown, signal: AbortSignal) {
+      let fallbackAttempted = false;
       try {
-        dependencies.guard(request);
         const secret = dependencies.secret();
-        const result = await action(request, secret);
+        let auditCooldown: number | undefined;
+        const result = await action(body, signal, secret, randomUUID(),
+          (seconds) => { auditCooldown = seconds; }, () => { fallbackAttempted = true; });
+        const headers = new Headers(uncacheable);
+        if (auditCooldown !== undefined) headers.set("Retry-After", String(auditCooldown));
+        if (fallbackAttempted) headers.set("X-BriefReady-Fallback", "groq");
         if ("unchanged" in result) return Response.json({ unchangedCommitment: true }, { headers: uncacheable });
         const snapshot = reconcileVerifiedDecisions(result);
         const expiresAt = stateExpiry();
@@ -105,37 +122,65 @@ export function createApi(dependencies: Dependencies = live) {
         return Response.json({
           ...deriveAnalysis(snapshot, state), revisionId: revisionId(snapshot), expiresAt,
           conflictChoices: conflictChoices(snapshot), revisable: revisableDecisions(snapshot),
-        }, { headers: uncacheable });
+        }, { headers });
       } catch (error) {
-        const failure = error instanceof AppError ? error : new AppError("unexpected", 500, "BriefReady could not finish this analysis. Try again.", true);
-        return Response.json({ error: { code: failure.code, message: failure.message, retryable: failure.retryable } },
-          { status: failure.status, headers: { ...uncacheable, ...(failure.status === 429 ? { "Retry-After": String(failure.retryAfter ?? 60) } : {}) } });
+        return errorResponse(error, fallbackAttempted);
+      }
+    }
+    return async (request: Request) => {
+      try {
+        dependencies.guard(request);
+        // Only exact submissions share work, and only while that operation is active.
+        const body = await parseBody(request, cap);
+        const attempt = request.headers.get("x-briefready-attempt");
+        if (analysis && !z.uuid().safeParse(attempt).success) return respond(body, request.signal);
+        const id = createHash("sha256").update(JSON.stringify([analysis ? attempt : null, body])).digest("hex");
+        const existing = inFlight.get(id);
+        if (existing) return (await existing).clone();
+        const processing = respond(body, request.signal);
+        inFlight.set(id, processing);
+        try {
+          return (await processing).clone();
+        } finally {
+          inFlight.delete(id);
+        }
+      } catch (error) {
+        return errorResponse(error);
       }
     };
   }
 
   return {
-    analyse: route(async (request) => {
-      const input = validated(projectRequestSchema, await parseBody(request, 80_000), `Enter a project request between 1 and ${MAX_REQUEST.toLocaleString("en")} characters.`);
+    analyse: route(80_000, true, async (body, signal, _secret, correlationId, onCooldown, onFallback) => {
+      const input = validated(projectRequestSchema, body, `Enter a project request between 1 and ${MAX_REQUEST.toLocaleString("en")} characters.`);
       const source: Source = { id: "request", kind: "request", text: input.request, questionId: null };
-      const provider = dependencies.provider();
-      const output = await extractWithRetry(provider, extractionMessages([source]), request.signal, dependencies.timeouts);
+      const provider = dependencies.provider(correlationId, onFallback);
+      const output = await extractWithRetry(provider, extractionMessages([source]), signal, dependencies.timeouts);
       if (!output.isProjectRequest) throw new AppError("not_a_project", 422, "This text does not appear to describe a project. Paste a client request and try again.");
       const snapshot = initialSnapshot(output, source);
       if (!output.decisions.length && !snapshot.requirements.some(({ evidence }) => evidence.length)) {
         throw new AppError("no_decisions", 422, "The request did not provide enough context to identify project decisions. Add more detail.");
       }
-      return auditSnapshot({ ...snapshot, projectId: randomUUID() }, provider, request.signal);
+      return auditSnapshot({ ...snapshot, projectId: randomUUID() }, provider, signal, undefined, onCooldown);
     }),
-    clarify: route(async (request, secret) => {
-      const body = await parseBody(request, maxBytes);
+    clarify: route(maxBytes, false, async (body, signal, secret, correlationId, onCooldown, onFallback) => {
+      if (body && typeof body === "object" && "action" in body && body.action === "verify") {
+        const input = validated(verificationActionSchema, body, "Choose a request or recorded answer awaiting verification.");
+        const prior = openState(input.state, secret);
+        const pending = prior.projectId === input.projectId && revisionId(prior) === input.revisionId &&
+          (input.answerId === "request"
+            ? prior.requirements.some((row) => awaitingSourceVerification(row, "request"))
+            : deriveAnalysis(prior).clarifications.some(({ id, outcome }) => id === input.answerId && outcome === "pending_verification"));
+        if (!pending) throw new AppError("verification_unavailable", 409, "This source is no longer awaiting verification.");
+        return auditSnapshot(prior, dependencies.provider(correlationId, onFallback), signal, prior, onCooldown, input.answerId);
+      }
       if (body && typeof body === "object" && "action" in body) {
         const selection = validated(conflictActionSchema, body, "Choose an available source alternative.");
         const prior = openState(selection.state, secret);
         const next = prior.projectId === selection.projectId && revisionId(prior) === selection.revisionId
           ? resolveConflict(prior, selection) : undefined;
         if (!next) throw new AppError("conflict_unavailable", 409, "This choice is unavailable for this revision. Review the current conflict.");
-        return auditSnapshot(next, undefined, request.signal, prior);
+        return auditSnapshot(next, undefined, signal, prior);
       }
       const input = validated(clarificationInputSchema, body, `Enter a client answer between 1 and ${MAX_ANSWER.toLocaleString("en")} characters.`);
       const signed = openState(input.state, secret);
@@ -144,7 +189,7 @@ export function createApi(dependencies: Dependencies = live) {
       const prior = reconcileVerifiedDecisions(signed);
       const source: Source = { id: `answer-${prior.clarifications.length + 1}`, kind: "clarification", questionId: input.questionId, text: input.answer };
       if (prior.clarifications.at(-1)?.questionId === input.questionId &&
-          prior.clarifications.at(-1)?.text.trim() === input.answer.trim() && input.questionId.startsWith("revision-"))
+          prior.clarifications.at(-1)?.text.trim() === input.answer.trim())
         return prior;
       const revisionTarget = prior.requirements.find((row) => input.questionId === `revision-${row.id}` &&
         revisableDecisions(prior).includes(row.id));
@@ -163,18 +208,36 @@ export function createApi(dependencies: Dependencies = live) {
       const lastAnswer = prior.clarifications.at(-1);
       if (lastAnswer?.questionId === question.id && lastAnswer.text.trim() === input.answer.trim()) return prior;
       if (prior.clarifications.length >= MAX_CLARIFICATIONS) throw new AppError("clarification_limit", 422, "This session has reached its clarification limit. Export the brief before starting a new analysis.");
-      const targetKey = prior.requirements.find(({ id }) => id === question.requirementId)!.key;
-      const messages = extractionMessages([...prior.sources, source], { prior: prior.requirements, targetKey, question: question.text });
-      const provider = dependencies.provider();
-      const output = await extractWithRetry(provider, messages, request.signal, { ...dependencies.timeouts, operation: "clarify" });
+      const permission = applyPermissionCorrection(prior, source, question);
+      if (permission) return permission;
+      const target = prior.requirements.find(({ id }) => id === question.requirementId)!;
+      const selection = explicitCommitmentSelection(prior, target, source, question);
+      if (selection) return auditSnapshot(selection, undefined, signal, prior);
+      const contextual = !revisionTarget && contextualClarification(prior, source, question, target);
+      if (contextual) return contextual.needsAudit
+        ? auditSnapshot(contextual.state, dependencies.provider(correlationId, onFallback), signal, prior, onCooldown, source.id)
+        : contextual.state;
+      const provider = dependencies.provider(correlationId, onFallback);
+      let output = localPlanningPatch(target, source);
+      if (!output) {
+        const messages = extractionMessages([...prior.sources, source], {
+          prior: clarificationContext(prior.requirements, target, source.text), targetKey: target.key, question: question.text,
+        });
+        const extracted = await extractWithRetry(provider, messages, signal, { ...dependencies.timeouts, operation: "clarify" });
+        output = constrainClarificationPatch(extracted, target, source);
+        const interpreted = revisionTarget ? undefined : contextualClarification(prior, source, question, target, output);
+        if (interpreted?.needsAudit) return auditSnapshot(interpreted.state, provider, signal, prior, onCooldown, source.id);
+      }
       const baseline = revisionTarget ? { ...prior, requirements: prior.requirements.map((row) =>
         row.id === revisionTarget.id ? { ...row, currentEvidenceCount: row.currentEvidenceCount ?? 1 } : row) } : prior;
       const next = applyClarification(baseline, output.isProjectRequest ? output : { ...output, decisions: [], conflicts: [] }, source, question);
-      const outcome = next.clarifications.at(-1)?.outcome;
+      const answer = next.clarifications.at(-1);
+      const outcome = answer?.outcome;
       if (!output.isProjectRequest && outcome !== "resolved" && outcome !== "conflict") {
         throw new AppError("unrelated_answer", 422, "This answer could not be connected to the project. Check the answer and try again.");
       }
-      return auditSnapshot(next, provider, request.signal, prior);
+      if (answer?.outcome === "open") answer.followUp = clarificationFollowUp(question, target);
+      return auditSnapshot(next, provider, signal, prior, onCooldown);
     }),
   };
 }

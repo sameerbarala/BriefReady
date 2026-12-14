@@ -1,3 +1,6 @@
+import { redundantActionAliases } from "./action-reconciliation";
+import { canonicalPermissionAudit, permissionActionClaim, permissionAuditConflict } from "./permission-coverage";
+import { planningDecisionTopics, planningDetails } from "./planning-coverage";
 import type { AnalysisSnapshot } from "./analysis";
 import { combineEvidence } from "./decisions";
 import type { Evidence, ProposedDecision, Requirement, Source } from "./models";
@@ -12,6 +15,10 @@ const maintenance = /\b(?:after launch|post[- ]launch|maintain\w*|maintenance|up
 const otherAssets = /\b(?:captions?|copy|metadata|translations?|videos?|alt text)\b/i;
 
 const facets = {
+  "product-fields": { label: planningDetails["product-fields"].description, question: planningDetails["product-fields"].question },
+  "stock-threshold": { label: planningDetails["stock-threshold"].description, question: planningDetails["stock-threshold"].question },
+  "alert-recipients": { label: planningDetails["alert-recipients"].description, question: planningDetails["alert-recipients"].question },
+  "alert-channel": { label: planningDetails["alert-channel"].description, question: planningDetails["alert-channel"].question },
   "form-fields": { label: "Form fields", question: "What information should the form collect?" },
   "form-routing": { label: "Form submission destination", question: "Where should form submissions be sent?" },
   "gallery-supply": { label: "Gallery photo supply", question: "Who will supply the gallery photographs?" },
@@ -53,11 +60,12 @@ export function decisionFacets(row: Requirement): DecisionFacet[] {
   if (!necessary(row)) return [];
   const subject = row.status === "confirmed" ? row.description : `${row.description} ${row.question}`;
   const keys = textFacets(subject);
-  if (row.status !== "confirmed") return keys;
+  const planning = planningDecisionTopics(row);
+  if (row.status !== "confirmed") return [...keys, ...planning];
   const evidence = activeEvidence(row).map(({ quote }) => quote).join(" ");
   const observed = textFacets(evidence);
-  return keys.filter((facet) => observed.includes(facet) ||
-    (facet === "payment-provider" && /\b(?:stripe|razorpay|paypal|adyen|square)\b/i.test(evidence)));
+  return [...keys.filter((facet) => observed.includes(facet) ||
+    (facet === "payment-provider" && /\b(?:stripe|razorpay|paypal|adyen|square)\b/i.test(evidence))), ...planning];
 }
 
 function surface(row: Requirement, facet: DecisionFacet) {
@@ -102,7 +110,15 @@ const unverified = (row: Requirement) => row.semanticAudit?.verdict !== "support
 const questionId = (row: Requirement) => `question-${row.key}`;
 
 export function reconcileVerifiedDecisions(snapshot: AnalysisSnapshot): AnalysisSnapshot {
-  const { requirements, conflicts, resolved } = snapshot;
+  const { resolved } = snapshot;
+  const requirements = snapshot.requirements.map((row) => row.semanticAudit
+    ? { ...row, semanticAudit: canonicalPermissionAudit(row, row.semanticAudit) } : row);
+  const conflicts = [...snapshot.conflicts];
+  for (const row of requirements) {
+    if (conflicts.some(({ requirementIds }) => requirementIds.includes(row.id))) continue;
+    const review = permissionAuditConflict(row);
+    if (review) conflicts.push(review);
+  }
   const disputed = new Set(conflicts.flatMap(({ requirementIds }) => requirementIds));
   const verified = requirements.filter((row) =>
     row.status === "confirmed" && !unverified(row) && !row.needsReview && !row.reviewReason && !disputed.has(row.id));
@@ -110,7 +126,25 @@ export function reconcileVerifiedDecisions(snapshot: AnalysisSnapshot): Analysis
   const answered = new Map(resolved.map((question) => [question.id, question]));
   const aliases = new Map(snapshot.aliases?.map(({ formerId, decisionId }) => [formerId, decisionId]));
   const historical = new Map<string, Evidence[]>();
+  const protectedIds = new Set([...disputed, ...resolved.map(({ requirementId }) => requirementId),
+    ...(snapshot.resolutions ?? []).map(({ decisionId }) => decisionId)]);
+  const actionAliases = redundantActionAliases(requirements, verified, snapshot.sources, protectedIds);
+  for (const [retired, canonical] of actionAliases) {
+    for (const [former, current] of aliases) if (current === retired) aliases.set(former, canonical);
+    aliases.set(retired, canonical);
+  }
+  // Distinct exact supporting spans remain active evidence for the same atom.
+  const actionEvidence = new Map<string, Evidence[]>();
+  for (const row of requirements) {
+    const canonicalId = actionAliases.get(row.id);
+    if (!canonicalId || permissionActionClaim(row.description)?.actions.length !== 1) continue;
+    const canonical = requirements.find(({ id }) => id === canonicalId)!;
+    const additional = row.evidence.filter((span) => !canonical.evidence.some((evidence) => evidence.sourceId === span.sourceId &&
+      evidence.start <= span.start && evidence.end >= span.end));
+    if (additional.length) actionEvidence.set(canonical.id, [...(actionEvidence.get(canonical.id) ?? []), ...additional]);
+  }
   const remaining = requirements.flatMap((row): Requirement[] => {
+    if (actionAliases.has(row.id)) return [];
     if (row.status === "confirmed" || disputed.has(row.id) || row.reviewReason || row.semanticAudit?.verdict === "unsupported" ||
         row.semanticAudit?.verdict === "partial") return [row];
     const topics = decisionFacets(row);
@@ -152,13 +186,15 @@ export function reconcileVerifiedDecisions(snapshot: AnalysisSnapshot): Analysis
     return answer.outcome === "open" && target && activeEvidence(target).some(({ sourceId }) => sourceId === answer.id)
       ? { ...answer, outcome: "resolved" as const } : answer;
   });
-  const reconciled = remaining.map((row) => {
+  const reconciled = remaining.map((original) => {
+    const additional = actionEvidence.get(original.id);
+    const row = additional ? { ...original, evidence: combineEvidence([...original.evidence, ...additional]) } : original;
     const older = historical.get(row.id);
     const activeCount = row.currentEvidenceCount ?? row.evidence.length;
     return older && activeCount <= 4
       ? { ...row, currentEvidenceCount: activeCount, evidence: combineEvidence([...row.evidence, ...older]) }
       : row;
   });
-  return { ...snapshot, ...(aliases.size > 0 && { aliases: [...aliases].slice(-400)
+  return { ...snapshot, conflicts, ...(aliases.size > 0 && { aliases: [...aliases].slice(-400)
     .map(([formerId, decisionId]) => ({ formerId, decisionId })) }), requirements: reconciled, resolved: [...answered.values()], clarifications };
 }

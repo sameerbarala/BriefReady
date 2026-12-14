@@ -61,7 +61,17 @@ export function combineEvidence(rows: Evidence[]) {
     sourceId === span.sourceId && start === span.start && end === span.end) === index);
 }
 
-const commonTitleStart = /^(?:add|build|create|design|product|online|exclude|budget|completion|client|easy|premium|modern|include|remaining|contact|deliver|support|provide|launch|acceptance|use|write|show|record|no)\b/;
+function sentenceCase(text: string) {
+  return text.replace(/^[a-z](?=[a-z]|\s)/, (letter) => letter.toUpperCase());
+}
+
+export function deliverableLabel(description: string) {
+  const fragment = description.match(/^(?:with|and)\s+(?:an?\s+)?(.+)$|^an?\s+(\S+\s+.+)$/i);
+  if (!fragment) return description;
+  const subject = fragment[1] ?? fragment[2];
+  return /^(?:build|add|include|implement|do not|ensure|provide|support|create|design|deliver)\b/i.test(subject)
+    ? sentenceCase(subject) : `Implement ${subject}`;
+}
 
 export function plainDescription(row: Requirement) {
   const subject = normalise(row.description);
@@ -73,8 +83,7 @@ export function plainDescription(row: Requirement) {
     const topic = decisionTopic(row);
     if (topic?.title) return topic.title;
   }
-  return row.description
-    .replace(/^(?:ease-of-use expectations|acceptance criteria|remaining content responsibilities)$/i,
-      (label) => label[0].toUpperCase() + label.slice(1).toLowerCase())
-    .replace(commonTitleStart, (word) => word[0].toUpperCase() + word.slice(1));
+  const title = row.description.replace(/^(?:ease-of-use expectations|acceptance criteria|remaining content responsibilities)$/i,
+    (label) => label.toLowerCase());
+  return sentenceCase(row.intent === "required" && /^(?:with|and)\s/i.test(title) ? deliverableLabel(title) : title);
 }

@@ -75,3 +75,13 @@ BRIEFREADY_ROUND3_SMOKE=dispute node --env-file=.env.local node_modules/vitest/v
 ```
 
 Use `BRIEFREADY_AUDIT_EVAL=development` to inspect the separate development split. Space live smoke runs according to the provider's quota window.
+
+## Workspace review
+
+Evidence audit shows grounded claims and verdict counts and can filter by each verdict, including Not verified. Open a quotation to see its exact source span or use the requirement action to inspect its separate certainty classification. Historical roles appear alongside relevant commitment evidence. [Frontend redesign](FRONTEND_REDESIGN.md)
+
+## Compound coverage and unavailable verdicts
+
+Coverage recovery runs before the existing audit call, so a recognized tracking or notification action can be audited even if extraction omitted it. Sharing a source span does not make two actions duplicates. Exact source offsets remain available independently of the action label. The deterministic role check rejects a claim that exceeds an explicit restriction in a recognized compound statement. Other permission wording continues through extraction and semantic review.
+
+A Not verified result remains available for review and receives no confirmed readiness credit or mandatory checklist entry. The system still uses one extraction and at most one audit call in the normal path. Recovered claims compete within the existing 24-claim and 24,000-character audit limits. Coverage is bounded to the recognized wording and the model output.

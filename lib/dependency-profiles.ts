@@ -1,4 +1,6 @@
-import type { DependencyEdge, DependencyGraph, DependencyNode } from "./dependency-graph";
+import { isExplicitPermissionConstraint } from "./permission-coverage";
+import { isProductRecordWork } from "./planning-coverage";
+import { graphLimits, type DependencyEdge, type DependencyGraph, type DependencyNode } from "./dependency-graph";
 import type { Requirement } from "./models";
 import { decisionFacets } from "./reconciliation";
 
@@ -78,9 +80,11 @@ const profiles: readonly Profile[] = [
   {
     scope: /\b(?:stock|inventory|low[- ]stock)\b.{0,70}\b(?:notif\w*|alerts?)\b|\b(?:notif\w*|alerts?)\b.{0,70}\b(?:stock|inventory)\b/i,
     categories: [...delivery, "constraints"],
-    slots: { trigger: /\b(?:stock falls below|stock threshold|low[- ]stock threshold)\b/i, recipients: /\b(?:alert|notification) recipients?\b/i },
+    slots: { trigger: /\b(?:stock falls below|stock threshold|low[- ]stock threshold)\b/i,
+      recipients: /\b(?:alert|notification) recipients?\b/i,
+      channel: /\b(?:alert|notification) (?:delivery )?channels?\b/i },
     activities: [
-      { id: "stock-alert", label: "Implement stock alert", purpose: "Apply the stock condition and route alerts to the agreed recipients.", decisions: ["trigger", "recipients"] },
+      { id: "stock-alert", label: "Implement stock alert", purpose: "Apply the stock condition and route alerts to the agreed recipients.", decisions: ["trigger", "recipients", "channel"] },
       { id: "stock-alert-test", label: "Test the alert threshold", purpose: "Verify behavior below and at the agreed boundary.", after: ["stock-alert"] },
     ],
   },
@@ -106,7 +110,8 @@ const profiles: readonly Profile[] = [
 
 const current = ({ intent }: Requirement) => intent === "required" || intent === "undecided";
 const currentQuotes = (row: Requirement) => row.evidence.slice(0, row.currentEvidenceCount ?? row.evidence.length);
-const resolution = (row: Requirement) => {
+const resolution = (row: Requirement, pendingVerification: ReadonlySet<string>) => {
+  if (pendingVerification.has(row.id)) return "review";
   if (row.semanticAudit?.issue === "conflict" || row.reviewReason?.includes("contradiction")) return "unresolved";
   if (row.semanticAudit?.verdict === "partial" || row.semanticAudit?.verdict === "unsupported" ||
       row.semanticAudit?.issue === "invalid_evidence") return "review";
@@ -117,7 +122,7 @@ const resolution = (row: Requirement) => {
 
 const contentReference = /\b(?:write|illustrate|article about|guide to|brochure about|poster about|newsletter about|training on)\b/i;
 
-export function buildDependencyGraph(requirements: readonly Requirement[]): DependencyGraph {
+export function buildDependencyGraph(requirements: readonly Requirement[], pendingVerification: ReadonlySet<string> = new Set()): DependencyGraph {
   const nodes = new Map<string, DependencyNode>();
   const edges = new Map<string, DependencyEdge>();
   const link = (from: string, to: string, reason: string) => {
@@ -137,6 +142,9 @@ export function buildDependencyGraph(requirements: readonly Requirement[]): Depe
     const slots = new Map(Object.entries(profile.slots).map(([slot, pattern]) => {
       const matches = requirements.filter((row) => {
         const topics = decisionFacets(row);
+        if ((slot === "trigger" && topics.includes("stock-threshold")) ||
+            (slot === "recipients" && topics.includes("alert-recipients")) ||
+            (slot === "channel" && topics.includes("alert-channel"))) return true;
         if (slot === "images" && topics.length === 1 && topics[0] === "gallery-maintenance") return false;
         if ((slot === "fields" && topics.includes("form-fields")) || (slot === "destination" && topics.includes("form-routing"))) return true;
         return current(row) && pattern.test(`${row.key.replaceAll("-", " ")} ${row.description}`) &&
@@ -170,10 +178,52 @@ export function buildDependencyGraph(requirements: readonly Requirement[]): Depe
       }
       for (const { row, reason } of decisions.values()) {
         const from = `decision:${row.id}`;
-        nodes.set(from, { id: from, type: "decision", label: row.description, requirementId: row.id, resolution: resolution(row) });
+        nodes.set(from, { id: from, type: "decision", label: row.description, requirementId: row.id, resolution: resolution(row, pendingVerification) });
         link(from, id, reason);
       }
     }
+  }
+  // Ground reusable activities in individual actions that the specialized profiles
+  // did not consume. Every suggested activity retains its decision prerequisite.
+  for (const row of requirements) {
+    const from = `decision:${row.id}`;
+    if (nodes.size + 3 > graphLimits.nodes || edges.size + 2 > graphLimits.edges || nodes.has(from) || row.intent !== "required" ||
+        row.semanticAudit?.verdict === "unsupported" || row.semanticAudit?.verdict === "partial" ||
+        !delivery.some((category) => category === row.category) || !currentQuotes(row).length) continue;
+    const action = /\b(?:add|create|update|edit|delete|remove|cancel|approve|publish|track)\b/i.exec(row.description)?.[0];
+    if (!action || !currentQuotes(row).some(({ quote }) => !contentReference.test(quote) &&
+        new RegExp(`\\b${action}\\b`, "i").test(quote))) continue;
+    const plan = `activity:implement-${row.id}`;
+    const verify = `activity:verify-${row.id}`;
+    nodes.set(from, { id: from, type: "decision", label: row.description, requirementId: row.id, resolution: resolution(row, pendingVerification) });
+    nodes.set(plan, { id: plan, type: "activity", label: `Plan and implement: ${row.description}`.slice(0, 300),
+      purpose: "Implement the reviewed action with its stated constraints." });
+    nodes.set(verify, { id: verify, type: "activity", label: `Verify: ${row.description}`.slice(0, 300),
+      purpose: "Verify the action and any restrictions in its source decision." });
+    link(from, plan, "The suggested activity depends on the reviewed scope decision.");
+    if (isProductRecordWork(row.description)) {
+      for (const fields of requirements.filter((decision) => current(decision) &&
+          decisionFacets(decision).includes("product-fields"))) {
+        const prerequisite = `decision:${fields.id}`;
+        if (prerequisite === from || (!nodes.has(prerequisite) && nodes.size >= graphLimits.nodes) ||
+            edges.size + 1 >= graphLimits.edges) continue;
+        nodes.set(prerequisite, { id: prerequisite, type: "decision", label: fields.description,
+          requirementId: fields.id, resolution: resolution(fields, pendingVerification) });
+        link(prerequisite, plan, "Product entry and editing depend on the agreed product fields.");
+      }
+    }
+    link(plan, verify, "Verification follows implementation of the reviewed action.");
+  }
+  for (const row of requirements) {
+    if (row.intent !== "required" || !isExplicitPermissionConstraint(row) ||
+        row.semanticAudit?.verdict === "unsupported" || row.semanticAudit?.verdict === "partial" ||
+        nodes.size + 2 > graphLimits.nodes || edges.size >= graphLimits.edges) continue;
+    const from = `decision:${row.id}`;
+    const verify = `activity:verify-${row.id}`;
+    nodes.set(from, { id: from, type: "decision", label: row.description, requirementId: row.id, resolution: resolution(row, pendingVerification) });
+    nodes.set(verify, { id: verify, type: "activity", label: `Verify permission: ${row.description}`.slice(0, 300),
+      purpose: "Verify that the action is restricted to the specified role." });
+    link(from, verify, "Permission verification depends on the reviewed role constraint.");
   }
   return { nodes: [...nodes.values()], edges: [...edges.values()] };
 }

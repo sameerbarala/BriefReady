@@ -1,14 +1,18 @@
+import { equivalentAtomicPermissions } from "./action-reconciliation";
+import { quotedReplacement } from "./clarification-scope";
+import { planningDecisionTopics } from "./planning-coverage";
+import { approvedPermission, freshPermissionConflicts, historicalPermissionClaim, independentPermissionAddition, permissionCorrection, permissionActionClaim, permissionVerificationExplanation, permissionConflictQuestion, permissionDecisionSubject, isCompoundPermissionText, isExplicitPermissionConstraint, isCompoundPermissionProposal, permissionConflictSpans, shortPermissionChoice, supersededPermissionGrant } from "./permission-coverage";
 import { budgetEvidence, budgetMeaning } from "./budget-meaning";
 import { clarificationAlias, explicitProviderAnswer } from "./reconciliation";
 import { inspectDependencies } from "./dependency-graph";
 import { buildDependencyGraph } from "./dependency-profiles";
 import { dependencySummary } from "./dependency-summary";
 import { budgetCeilingConflicts, reconcileCommitments, resolveSourceConflicts } from "./commitments";
-import { completeCoverage, evidenceConcern, explicitExclusion, isBudgetMaximum, isInstructionEvidence, qualityExpectation, reconcileAuditedFeatureGaps, separateDesignModifier } from "./coverage";
-import { combineEvidence, dateMentions, datesDisagree, decisionTopic, normalise, plainDescription, timelineTopic } from "./decisions";
+import { clauses, completeCoverage, currentScopeSubject, exactSpan, evidenceConcern, explicitExclusion, explicitNonCurrentScope, isBudgetMaximum, isInstructionEvidence, qualityExpectation, reconcileAuditedFeatureGaps, separateDesignModifier } from "./coverage";
+import { combineEvidence, dateMentions, datesDisagree, decisionTopic, deliverableLabel, normalise, plainDescription, timelineTopic } from "./decisions";
 import { verifyEvidence } from "./evidence";
 import {
-  categoryLabel, isSemanticallyRejected, type AnalysisResult, type Category, type Clarification, type ClientQuestion, type Conflict,
+  awaitingSourceVerification, categoryLabel, isSemanticallyRejected, verificationPending, type AnalysisResult, type Category, type Clarification, type ClientQuestion, type Conflict,
   type Extraction, type ProposedDecision, type Requirement, type Risk, type Source,
 } from "./models";
 
@@ -41,10 +45,43 @@ const commercialPremium = /\bpremium (?:tier|subscription|plan|membership|accoun
 const differentSubject = /\b(?:tier|plan|subscription|payment|access|account|pricing|membership|feature|integration|performance|usability)\b/i;
 const numericValues = (text: string) => [...text.matchAll(/\d+(?:[,.]\d+)*/g)].map(([value]) => value.replaceAll(",", ""));
 const deliverableCategories: Category[] = ["scope", "deliverables", "features", "integrations"];
+function groundedNonCurrentScope(span: Requirement["evidence"][number], source: Source) {
+  const quoted = explicitNonCurrentScope(span.quote);
+  const clause = clauses(source.text).find(({ start, end }) =>
+    start <= span.start && end >= span.end - Number(/[.!]$/.test(span.quote)));
+  if (!clause || source.text.slice(clause.end).trimStart().startsWith("?")) return;
+  const contextual = explicitNonCurrentScope(clause.text);
+  if (!contextual || (quoted
+    ? quoted.subject !== contextual.subject || quoted.intent !== contextual.intent
+    : normalise(span.quote).replace(/^(?:an?|the) /, "") !== contextual.subject)) return;
+  const text = clause.text.trim();
+  const exact = exactSpan(source, text, clause.start + clause.text.indexOf(text));
+  return exact && { ...contextual, evidence: exact };
+}
+
+export const isNonCurrentScope = (row: Requirement, sources: Source[] = []) => (row.intent === "optional" || row.intent === "future") &&
+  (row.status === "confirmed" || row.evidence.some((span) => {
+    const source = sources.find(({ id }) => id === span.sourceId);
+    return source && groundedNonCurrentScope(span, source)?.intent === row.intent;
+  }));
+
 const slugToId = (key: string) => `decision-${key}`;
 const questionId = (key: string) => `question-${key}`;
-export const supportedText = ({ category, evidence, currentEvidenceCount, commitmentDisplay }: Requirement) => {
+export const supportedText = (row: Requirement) => {
+  const { key, category, description, evidence, currentEvidenceCount, commitmentDisplay } = row;
   if (commitmentDisplay) return commitmentDisplay;
+  if (row.contextual) return description;
+  if (isExplicitPermissionConstraint(row) || approvedPermission(row)) return description;
+  const active = evidence.slice(0, currentEvidenceCount ?? evidence.length);
+  if (active.some(({ quote }) => isCompoundPermissionText(quote))) return description;
+  const action = active.length > 1 && permissionActionClaim(description);
+  if (action && action.actions.length === 1 && active.every(({ quote }) => {
+    const claim = permissionActionClaim(quote);
+    return claim?.actor === action.actor && claim.object === action.object && claim.actions.join() === action.actions[0];
+  })) return active[0].quote;
+  if (key.startsWith("coverage-permission-") || key.startsWith("coverage-atomic-action") ||
+      (deliverableCategories.includes(category) && active.some(({ quote }) =>
+        /\b(?:can|must allow|may)\b[^.!?]{0,150}\b(?:add|create|edit|update|delete|cancel|approve|remove)\b[^.!?]{0,90}(?:,|\band\b)/i.test(quote)))) return description;
   if (currentEvidenceCount) return evidence.slice(0, currentEvidenceCount).map(({ quote }) => quote).join(" / ");
   const current = category === "timeline" && evidence[0]?.sourceId !== "request"
     ? evidence.filter(({ sourceId }) => sourceId === evidence[0]?.sourceId) : evidence;
@@ -57,9 +94,11 @@ function groundDecision(candidate: ProposedDecision, sources: Source[], existing
   const sourceFor = (id: string) => sources.find((source) => source.id === id)!;
   if (candidate.status !== "missing" && (!verified.length ||
       verified.some((span) => isInstructionEvidence(span, sourceFor(span.sourceId))))) return null;
+  const explicitScope = verified.length === 1 && candidate.evidence.length === 1
+    ? groundedNonCurrentScope(verified[0], sourceFor(verified[0].sourceId)) : undefined;
   const statedQuality = candidate.intent !== "excluded" && ["design", "constraints", "objective", "acceptance", "features"].includes(candidate.category) &&
     verified.length > 0 && verified.every((span) => qualityExpectation(span, sourceFor(span.sourceId)));
-  const intent = candidate.intent === "required" && verified.length &&
+  const intent = explicitScope ? explicitScope.intent : candidate.intent === "required" && verified.length &&
     verified.every(({ quote }) => explicitExclusion.test(quote)) ? "excluded" : statedQuality && candidate.intent === "optional" ? "required" : candidate.intent;
   const visual = candidate.intent !== "excluded" &&
     ["features", "constraints", "objective"].includes(candidate.category) &&
@@ -71,7 +110,7 @@ function groundDecision(candidate: ProposedDecision, sources: Source[], existing
       candidate.description + " " + verified.map(({ quote }) => quote).join(" ")) &&
     !appearance.test(candidate.description);
   const category = existingCategory ?? (usability ? "acceptance" : visual ? "design" : candidate.category);
-  let evidence = verified;
+  let evidence = explicitScope ? [explicitScope.evidence] : verified;
   let budgetDescription: string | undefined;
   let proposedBudget = false;
   let scopeQualifier: Requirement["scopeQualifier"];
@@ -110,27 +149,27 @@ function groundDecision(candidate: ProposedDecision, sources: Source[], existing
         reviewReason = "A number in this decision is missing from its quotation.";
       }
     }
-    if (!reviewReason && candidate.needsReview && !statedQuality) {
+    if (!reviewReason && candidate.needsReview && !statedQuality && !explicitScope) {
       reviewReason = "The meaning of the source needs human review.";
     } else if (!reviewReason && candidate.status === "confirmed") {
       if (intent === "required" && deliverableCategories.includes(candidate.category)) {
         evidence = verified.map((span) => separateDesignModifier(span, sourceFor(span.sourceId)));
       }
-      if (["optional", "future", "undecided"].includes(intent) ||
+      if (!explicitScope && (["optional", "future", "undecided"].includes(intent) ||
           evidence.some(({ quote }) => vague.test(quote) ||
             (category === "timeline" && /\b(?:before|by|in) (?:the )?(?:spring|summer|fall|autumn|winter|holidays?)\b/i.test(quote)) ||
             /\bunexpectedly (?:high|low)\b/i.test(quote) ||
-            (["features", "constraints", "design", "acceptance"].includes(category) && vagueDesign.test(quote) && !commercialPremium.test(quote)))) {
+            (["features", "constraints", "design", "acceptance"].includes(category) && vagueDesign.test(quote) && !commercialPremium.test(quote))))) {
         reviewReason = "The quotation contains a qualifier or preference that needs clarification.";
       }
     }
   }
   return {
     ...candidate,
-    category, intent, needsReview: candidate.needsReview && !statedQuality,
-    description: budgetDescription ?? (evidence.some((span, index) => span !== verified[index]) ? evidence.map(({ quote }) => quote).join(" / ") : candidate.description),
+    category, intent, needsReview: candidate.needsReview && !statedQuality && !explicitScope,
+    description: explicitScope ? explicitScope.evidence.quote : budgetDescription ?? (evidence.some((span, index) => span !== verified[index]) ? evidence.map(({ quote }) => quote).join(" / ") : candidate.description),
     id: slugToId(candidate.key),
-    status: reviewReason ? "unclear" : candidate.status,
+    status: reviewReason ? "unclear" : explicitScope ? "confirmed" : candidate.status,
     evidence,
     ...(scopeQualifier && { scopeQualifier }),
     reviewReason,
@@ -158,7 +197,14 @@ function groundConflicts(extraction: Extraction, sources: Source[], batch: strin
 function opposedScope(left: Requirement, right: Requirement) {
   if (!deliverableCategories.includes(left.category) && !deliverableCategories.includes(right.category)) return false;
   if (left.status !== "confirmed" || right.status !== "confirmed" || left.intent === right.intent ||
-      ![left.intent, right.intent].includes("excluded") || ![left.intent, right.intent].includes("required")) return false;
+      ![left.intent, right.intent].includes("required")) return false;
+  if (left.intent !== "excluded" && right.intent !== "excluded") {
+    const [required, other] = left.intent === "required" ? [left, right] : [right, left];
+    return other.evidence.some(({ quote }) => {
+      const deferred = explicitNonCurrentScope(quote);
+      return deferred && required.evidence.some((span) => currentScopeSubject(span.quote) === deferred.subject);
+    });
+  }
   const subject = ({ quote }: Requirement["evidence"][number]) => normalise(quote)
     .replace(/^(?:please )?(?:(?:we|you) (?:must |should |will )?)?(?:do not |don t |must not |should not |no |without )?(?:(?:include|add|exclude|avoid|support|enable|integrate) )?/, "")
     .replace(/^(?:an?|the) /, "").replace(/ (?:is|are) (?:not included|not required|out of scope)$/, "");
@@ -195,11 +241,12 @@ export interface AnalysisSnapshot {
 
 function markDisputed(requirements: Requirement[], conflicts: Conflict[]) {
   return requirements.map((row): Requirement => {
-    const conflict = conflicts.find(({ requirementIds, evidence }) => requirementIds.includes(row.id) ||
-      row.evidence.slice(0, row.currentEvidenceCount ?? row.evidence.length).some((span) => evidence.some((item) =>
-        item.sourceId === span.sourceId && item.start === span.start && item.end === span.end)));
+    const conflict = conflicts.find(({ id: conflictId, requirementIds, evidence }) => requirementIds.includes(row.id) ||
+      (!conflictId.startsWith("conflict-request-permission-") && row.evidence.slice(0, row.currentEvidenceCount ?? row.evidence.length).some((span) => evidence.some((item) =>
+        item.sourceId === span.sourceId && item.start === span.start && item.end === span.end))));
     if (!conflict) return row;
     return { ...row, status: "unclear", evidence: row.evidence.length ? row.evidence : conflict.evidence,
+      ...(conflict.id.startsWith("conflict-request-permission-") && { explanation: conflict.explanation }),
       reviewReason: "The source contains a potential contradiction. Confirm which commitment applies." };
   });
 }
@@ -294,16 +341,24 @@ function decisionRisk(row: Requirement) {
 }
 
 function groundedSummary(requirements: Requirement[], proposed: Extraction["summary"], sources: Source[]) {
-  const confirmed = requirements.filter(({ status, intent }) => status === "confirmed" && intent !== "optional" && intent !== "future");
+  const confirmed = requirements.filter(({ status, intent, semanticAudit }) => status === "confirmed" &&
+    (!semanticAudit || semanticAudit.verdict === "supported") && intent !== "optional" && intent !== "future");
   const valid = proposed.map((item) => verifyEvidence(item, sources)).filter((span) =>
-    span && confirmed.some((row) => row.evidence.some((item) => item.sourceId === span.sourceId && item.start === span.start && item.end === span.end)));
+    span && !isCompoundPermissionText(span.quote) && confirmed.some((row) => row.evidence.some((item) => item.sourceId === span.sourceId && item.start === span.start && item.end === span.end)));
   return valid.length ? valid.map((span) => span?.quote).join(" / ") :
     confirmed.filter(({ category }) => ["scope", "objective", "deliverables"].includes(category)).slice(0, 2).map(supportedText).join(" / ");
 }
 
 export function initialSnapshot(extraction: Extraction, source: Source): AnalysisSnapshot {
   const sources = [source];
-  const modelConflicts = groundConflicts(extraction, sources, "request");
+  const permissionSpans = clauses(source.text).flatMap(({ text, start, end }) => {
+    const quote = text.trim();
+    if (source.text.slice(end).trimStart().startsWith("?")) return [];
+    const span = exactSpan(source, quote, start + text.indexOf(quote));
+    return span ? [span] : [];
+  });
+  const modelConflicts = groundConflicts(extraction, sources, "request")
+    .filter((conflict) => !isCompoundPermissionProposal(conflict, permissionSpans));
   const rows = new Map<string, Requirement>();
   const missingEvidence = new Map<string, Requirement["evidence"]>();
   for (const candidate of extraction.decisions) {
@@ -314,7 +369,9 @@ export function initialSnapshot(extraction: Extraction, source: Source): Analysi
     }
     const previous = rows.get(row.key);
     if (!previous) rows.set(row.key, row);
-    else if (previous.evidence.length && row.evidence.length && !sameEvidence(previous, row)) {
+    else if (equivalentAtomicPermissions(previous, row, sources)) {
+      rows.set(row.key, { ...previous, evidence: combineEvidence([...previous.evidence, ...row.evidence]) });
+    } else if (previous.evidence.length && row.evidence.length && !sameEvidence(previous, row)) {
       modelConflicts.push({
         id: `conflict-request-duplicate-${modelConflicts.length}`, requirementIds: [row.id],
         explanation: "Two different quotations were assigned to the same decision. Confirm the intended scope.",
@@ -327,9 +384,31 @@ export function initialSnapshot(extraction: Extraction, source: Source): Analysi
   const covered = completeCoverage(reconciled.rows, source, new Set(conflicts.flatMap(({ requirementIds }) => requirementIds)), missingEvidence);
   conflicts.push(...scopeConflicts(covered, "request", conflicts), ...timelineConflicts(covered, "request", conflicts),
     ...budgetConflicts(covered, "request", conflicts));
+  for (const { subject, spans } of permissionConflictSpans(permissionSpans, source)) {
+    // Replace equivalent model conflict proposals with an action-scoped
+    // permission conflict, which has its own question and answer handling.
+    for (let index = conflicts.length - 1; index >= 0; index--) {
+      if (conflicts[index].evidence.every((item) => spans.some((span) => item.sourceId === span.sourceId &&
+          item.start < span.end && span.start < item.end)) && spans.every((span) => conflicts[index].evidence.some((item) =>
+          item.sourceId === span.sourceId && item.start < span.end && span.start < item.end))) conflicts.splice(index, 1);
+    }
+    const matches = covered.filter((row) => row.intent === "required" && permissionDecisionSubject(row.description) === subject &&
+      row.evidence.some((evidence) => spans.some((span) =>
+        evidence.sourceId === span.sourceId && span.start < evidence.end && evidence.start < span.end)));
+    const key = `coverage-permission-conflict-${spans[0].start}`;
+    const [primary, ...duplicates] = matches;
+    const subjectRow: Requirement = primary ?? { id: slugToId(key), key, category: "constraints",
+      description: `Permission to ${subject}`, intent: "required", status: "unclear", question: "",
+      explanation: "", evidence: spans, needsReview: true, reviewReason: null };
+    if (!primary) covered.push(subjectRow);
+    const ids = [subjectRow.id, ...duplicates.map(({ id }) => id)];
+    if (conflicts.some(({ requirementIds }) => ids.some((id) => requirementIds.includes(id)))) continue;
+    conflicts.push({ id: `conflict-request-permission-${spans[0].start}`, requirementIds: ids,
+      explanation: `The source makes incompatible statements about who may ${subject}.`, evidence: spans });
+  }
   const requirements = distinctDecisions(markDisputed(covered, conflicts));
   const proposedTitle = extraction.title && verifyEvidence(extraction.title, sources);
-  const title = proposedTitle && !evidenceConcern(proposedTitle, source, "undecided") &&
+  const title = proposedTitle && !isCompoundPermissionText(proposedTitle.quote) && !evidenceConcern(proposedTitle, source, "undecided") &&
     !conflicts.some(({ evidence }) => evidence.some(({ sourceId, start, end }) =>
       sourceId === proposedTitle.sourceId && start < proposedTitle.end && end > proposedTitle.start)) && proposedTitle.quote;
   return {
@@ -339,9 +418,87 @@ export function initialSnapshot(extraction: Extraction, source: Source): Analysi
   };
 }
 
+function clarificationSpans(source: Source) {
+  return clauses(source.text).flatMap(({ text, start, end }) => {
+    if (source.text.slice(end).trimStart().startsWith("?")) return [];
+    const quote = text.trim() + (source.text[end] === "." ? "." : "");
+    const span = exactSpan(source, quote, start + text.indexOf(text.trim()));
+    return span ? [span] : [];
+  });
+}
+
+export function applyPermissionCorrection(
+  prior: AnalysisSnapshot, source: Source, question: ClientQuestion, allowAdditions = false,
+): AnalysisSnapshot | undefined {
+  const target = prior.requirements.find(({ id }) => id === question.requirementId);
+  const conflict = target && prior.conflicts.find(({ id, requirementIds }) =>
+    id.startsWith("conflict-request-permission-") && requirementIds.includes(target.id));
+  if (!target || !conflict || /[?]/.test(source.text)) return;
+  const spans = clarificationSpans(source);
+  const correction = permissionCorrection(spans, conflict.evidence, prior.requirements, allowAdditions) ??
+    (spans.length === 1 && spans[0].quote.trim() === source.text.trim()
+      ? shortPermissionChoice(spans[0], conflict.evidence, question.text) : undefined);
+  if (!correction) return;
+  const retired = new Set(conflict.requirementIds.filter((id) => id !== target.id));
+  // Other disputes own their own decision IDs. Avoid retiring shared rows.
+  if (prior.conflicts.some((other) => other.id !== conflict.id && other.requirementIds.some((id) =>
+    retired.has(id) || id === target.id))) return;
+  const otherDisputed = new Set(prior.conflicts.filter(({ id }) => id !== conflict.id).flatMap(({ requirementIds }) => requirementIds));
+  for (const row of prior.requirements) {
+    if (row.id !== target.id && !otherDisputed.has(row.id) && supersededPermissionGrant(row, correction.description, prior.sources, prior.requirements)) {
+      retired.add(row.id);
+    }
+  }
+  const active = [correction.limit, ...correction.denials];
+  if (active.length > 4) return;
+  const evidence = combineEvidence([...active, ...target.evidence, ...conflict.evidence,
+    ...prior.requirements.filter(({ id }) => retired.has(id)).flatMap((row) => row.evidence)]);
+  const updated: Requirement = { ...target, status: "confirmed", intent: "required", description: correction.description,
+    question: "", explanation: "", evidence, currentEvidenceCount: active.length, reviewReason: null, needsReview: false,
+    semanticAudit: { verdict: "supported", issue: "none", availability: "deterministic", needsReview: false,
+      evidenceIndices: active.map((_, index) => index),
+      explanation: permissionVerificationExplanation },
+  };
+  const aliases = (prior.aliases ?? []).map(({ formerId, decisionId }) =>
+    ({ formerId, decisionId: retired.has(decisionId) ? target.id : decisionId }));
+  return {
+    ...prior, sources: [...prior.sources, source], aliases: [...aliases, ...[...retired].map((formerId) => ({ formerId, decisionId: target.id }))].slice(-400),
+    requirements: prior.requirements.filter(({ id }) => !retired.has(id)).map((row) => row.id === target.id ? updated : row),
+    conflicts: prior.conflicts.filter(({ id }) => id !== conflict.id),
+    clarifications: [...prior.clarifications, { ...source, kind: "clarification", questionId: question.id,
+      question: question.text, outcome: "resolved" }],
+    resolved: [...prior.resolved.filter(({ id }) => id !== question.id), { ...question, status: "resolved" }],
+  };
+}
+
 export function applyClarification(
   prior: AnalysisSnapshot, extraction: Extraction, source: Source, question: ClientQuestion,
 ): AnalysisSnapshot {
+  const corrected = applyPermissionCorrection(prior, source, question);
+  if (corrected) return corrected;
+  const sourceSpans = clarificationSpans(source);
+  const additions = sourceSpans.filter(({ quote }) => independentPermissionAddition(quote));
+  const permissionWithAdditions = additions.length && applyPermissionCorrection(prior, source, question, true);
+  if (permissionWithAdditions) {
+    // The permission has an independent source proof. Route only disjoint
+    // additional obligations to the general patch and audit pipeline.
+    prior = { ...permissionWithAdditions, sources: prior.sources, clarifications: prior.clarifications };
+    const covered = (span: Requirement["evidence"][number]) => additions.some((addition) =>
+      addition.sourceId === span.sourceId && addition.start <= span.start && addition.end >= span.end);
+    const evidenceInAddition = (span: ProposedDecision["evidence"][number]) => {
+      const exact = verifyEvidence(span, [...prior.sources, source]);
+      return exact && covered(exact);
+    };
+    const decisions = extraction.decisions.filter(({ evidence }) => evidence.length > 0 && evidence.every(evidenceInAddition));
+    for (const addition of additions) {
+      if (decisions.some(({ evidence }) => evidence.some((span) => addition.quote.includes(span.quote)))) continue;
+      decisions.push({ key: `clarification-${source.id}-addition-${addition.start}`, category: "features",
+        description: addition.quote, status: "confirmed", intent: "required", evidence: [addition],
+        question: "", explanation: "", needsReview: false });
+    }
+    extraction = { ...extraction, decisions,
+      conflicts: extraction.conflicts.filter(({ evidence }) => evidence.some(evidenceInAddition)) };
+  }
   const sources = [...prior.sources, source];
   const rows = new Map(prior.requirements.map((row) => [row.key, row]));
   const knownIds = new Set(prior.requirements.map(({ id }) => id));
@@ -349,15 +506,23 @@ export function applyClarification(
   const { addressed, cleared, introduced, coveredBySourceConflict, handledTopic } =
     resolveSourceConflicts(rows, prior.conflicts, prior.sources, source, target);
   const priorConflicts = prior.conflicts.filter(({ id }) => !cleared.has(id));
+  const established = prior.requirements.filter((row) => approvedPermission(row));
+  const permissionConflicts = freshPermissionConflicts(established, sourceSpans, priorConflicts, source.id);
+  const explicitlyReplaced = (row: Requirement) => {
+    const active = row.evidence[0];
+    const earlier = prior.sources.find(({ id }) => id === active?.sourceId);
+    return earlier && quotedReplacement(earlier.text)?.next === active?.quote;
+  };
   const approved = prior.requirements.filter((row) => row.status === "confirmed" && row.currentEvidenceCount &&
-    (row.category === "budget" || row.category === "timeline"));
+    (row.category === "budget" || row.category === "timeline" || approvedPermission(row) || explicitlyReplaced(row)));
   const overlaps = (a: Requirement["evidence"][number], b: Requirement["evidence"][number]) =>
     a.sourceId === b.sourceId && a.start < b.end && b.start < a.end;
   const historical = approved.flatMap((row) => row.evidence.slice(row.currentEvidenceCount));
   const active = approved.flatMap((row) => row.evidence.slice(0, row.currentEvidenceCount));
-  const newConflicts = [...introduced, ...groundConflicts(extraction, sources, source.id)
+  const newConflicts = [...introduced, ...permissionConflicts, ...groundConflicts(extraction, sources, source.id)
     .filter(({ evidence, requirementIds }) => evidence.some(({ sourceId }) => sourceId === source.id) &&
-      !requirementIds.some((id) => addressed.has(id)) && !evidence.every(coveredBySourceConflict))
+      !requirementIds.some((id) => addressed.has(id)) && !evidence.every(coveredBySourceConflict) &&
+      !permissionConflicts.some((conflict) => evidence.every((span) => conflict.evidence.some((candidate) => overlaps(span, candidate)))))
     .flatMap((conflict) => {
       const evidence = conflict.evidence.filter((span) => active.some((item) => overlaps(span, item)) ||
         !historical.some((item) => overlaps(span, item)));
@@ -365,6 +530,7 @@ export function applyClarification(
       return [{ ...conflict, evidence }];
     })];
   const affected = new Set(newConflicts.flatMap(({ requirementIds }) => requirementIds));
+  const replacement = quotedReplacement(source.text);
   const candidates = extraction.decisions.length ? extraction.decisions : explicitProviderAnswer(target, source);
   for (const candidate of candidates) {
     let previous = rows.get(candidate.key);
@@ -374,6 +540,8 @@ export function applyClarification(
     const currentEvidence = row.evidence.filter(({ sourceId }) => sourceId === source.id);
     if (!currentEvidence.length || currentEvidence.every(coveredBySourceConflict)) continue;
     const groundedPatch = { ...row, evidence: currentEvidence };
+    if (historicalPermissionClaim(groundedPatch, established, sourceSpans) ||
+        currentEvidence.every((span) => permissionConflicts.some((conflict) => conflict.evidence.some((item) => overlaps(item, span))))) continue;
     const alias = clarificationAlias(groundedPatch, prior.requirements, target);
     const targetsEquivalentOpenKey = previous && alias?.id === target?.id && previous.id !== alias?.id &&
       previous.status !== "confirmed" && clarificationAlias(groundedPatch, prior.requirements, previous)?.id === previous.id;
@@ -392,6 +560,24 @@ export function applyClarification(
       const alternatives = prior.requirements.filter((decision) => decisionTopic(decision)?.id === topic.id);
       previous = alternatives.find(({ id }) => id === target?.id) ?? alternatives[0];
       if (previous) row = { ...row, id: previous.id, key: previous.key };
+    }
+    if (replacement && previous && previous.id === target?.id && !addressed.has(row.id) &&
+        row.status === "confirmed" && !["budget", "timeline"].includes(row.category) &&
+        currentEvidence.length === 1 && currentEvidence[0].quote === replacement.next &&
+        previous.evidence.slice(0, previous.currentEvidenceCount ?? previous.evidence.length).some(({ quote }) => quote === replacement.old)) {
+      const related = [...priorConflicts, ...newConflicts].filter(({ requirementIds }) => requirementIds.includes(row.id));
+      if (related.every(({ id, requirementIds }) => !id.startsWith("conflict-request-permission-") &&
+          requirementIds.every((requirementId) => requirementId === row!.id))) {
+        for (const { id } of related) cleared.add(id);
+        for (let index = newConflicts.length - 1; index >= 0; index--) {
+          if (cleared.has(newConflicts[index].id)) newConflicts.splice(index, 1);
+        }
+        rows.set(row.key, { ...row, currentEvidenceCount: 1, evidence: combineEvidence([
+          currentEvidence[0], ...previous.evidence, ...related.flatMap(({ evidence }) => evidence),
+        ]) });
+        addressed.add(row.id);
+        continue;
+      }
     }
     if (addressed.has(row.id) || priorConflicts.some(({ requirementIds }) => requirementIds.includes(row.id))) continue;
     if (affected.has(row.id) || affected.has(slugToId(candidate.key))) {
@@ -418,7 +604,17 @@ export function applyClarification(
       }
       if (!evidenceDates.length && !/\b(?:today|tomorrow|(?:next|this) (?:mon|tues|wednes|thurs|fri|satur|sun)day|within \d+|\d{1,2}[/.-]\d{1,2}|\b(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/i.test(currentEvidence.map(({ quote }) => quote).join(" "))) continue;
     }
-    if (previous?.status === "confirmed") {
+    if (previous && isNonCurrentScope(previous) && row.status === "confirmed" && row.intent === "required" &&
+      previous.evidence.some(({ quote }) => {
+        const deferred = explicitNonCurrentScope(quote);
+        return deferred && currentEvidence.some((span) => currentScopeSubject(span.quote) === deferred.subject);
+      })) {
+      rows.set(row.key, { ...row, currentEvidenceCount: currentEvidence.length,
+        evidence: combineEvidence([...currentEvidence, ...previous.evidence]) });
+      continue;
+    }
+    if (previous?.status === "confirmed" &&
+        !(previous.id === target?.id && previous.semanticAudit?.verdict === "not_verified")) {
       const before = dateMentions(supportedText(previous));
       const after = dateMentions(supportedText(row));
       const sameDate = Boolean(topic && before.length && after.length &&
@@ -440,7 +636,7 @@ export function applyClarification(
   }
   newConflicts.push(...scopeConflicts([...rows.values()], source.id, [...priorConflicts, ...newConflicts], source.id));
   newConflicts.push(...budgetConflicts([...rows.values()], source.id, [...priorConflicts, ...newConflicts], source.id));
-  const conflicts = [...priorConflicts, ...newConflicts];
+  const conflicts = [...priorConflicts.filter(({ id }) => !cleared.has(id)), ...newConflicts];
   const requirements = distinctDecisions(markDisputed([...rows.values()], conflicts), knownIds, question.requirementId);
   const updated = requirements.find((row) => row.status === "confirmed" &&
     (row.id === question.requirementId || (target && decisionTopic(target) && decisionTopic(row)?.id === decisionTopic(target)?.id)) &&
@@ -448,7 +644,7 @@ export function applyClarification(
   const resolved = Boolean(updated);
   const resolvedQuestions = deriveAnalysis(prior).questions.filter(({ status, id, requirementId }) =>
     status === "open" && (addressed.has(requirementId) || (resolved && id === question.id)));
-  const outcome = newConflicts.length ? "conflict" : resolved ? "resolved" : "open";
+  const outcome = newConflicts.length ? "conflict" : resolved || permissionWithAdditions ? "resolved" : "open";
   const clarification: Clarification = { ...source, kind: "clarification", questionId: question.id, question: question.text, outcome };
   return {
     ...prior, sources, requirements, conflicts, summary: groundedSummary(requirements, extraction.summary, sources), clarifications: [...prior.clarifications, clarification],
@@ -459,18 +655,40 @@ export function applyClarification(
 }
 
 export function deriveAnalysis(snapshot: AnalysisSnapshot, state = "") {
-  const reviewed = snapshot.requirements.map((row): Requirement => isSemanticallyRejected(row.semanticAudit)
+  const reviewed = snapshot.requirements.map((row): Requirement =>
+    row.semanticAudit && row.semanticAudit.verdict !== "supported" && row.status === "confirmed"
     ? { ...row, status: "unclear", needsReview: true }
     : row);
-  const requirements = reconcileAuditedFeatureGaps(snapshot.requirements, reviewed);
-  const summary = requirements.some((row) => isSemanticallyRejected(row.semanticAudit))
+  const extractedRequirements = snapshot.requirements;
+  const requirements = reconcileAuditedFeatureGaps(extractedRequirements, reviewed);
+  const summary = requirements.some((row) => row.semanticAudit && row.semanticAudit.verdict !== "supported")
     ? groundedSummary(requirements, [], snapshot.sources) : snapshot.summary;
   snapshot = { ...snapshot, requirements, summary };
   const confirmed = snapshot.requirements.filter(({ status }) => status === "confirmed");
   const unresolved = snapshot.requirements.filter(({ status }) => status !== "confirmed");
-  const risks = unresolved.map((row): Risk => {
+  const current = (row: Requirement) => !isNonCurrentScope(row, snapshot.sources) || snapshot.conflicts.some(({ requirementIds }) => requirementIds.includes(row.id));
+  const pending = new Map(snapshot.resolved.flatMap((question) => {
+    const row = requirements.find(({ id }) => id === question.requirementId);
+    const answer = snapshot.clarifications.findLast(({ questionId, outcome }) => questionId === question.id && outcome === "resolved");
+    if (!row || !answer || !awaitingSourceVerification(row, answer.id) ||
+        snapshot.conflicts.some(({ requirementIds }) => requirementIds.includes(row.id))) return [];
+    return [[question.requirementId, { question, answer }] as const];
+  }));
+  const disputedIds = new Set(snapshot.conflicts.flatMap(({ requirementIds }) => requirementIds));
+  const pendingIds = new Set(extractedRequirements.filter((row) => verificationPending(row) &&
+    !disputedIds.has(row.id) && (row.status === "confirmed" || (!row.question.trim() && !row.reviewReason))).map(({ id }) => id));
+  for (const id of pending.keys()) pendingIds.add(id);
+  const risks = unresolved.filter(current).map((row): Risk => {
     const conflict = snapshot.conflicts.find(({ requirementIds }) => requirementIds.includes(row.id));
+    const permissionConflict = conflict?.id.startsWith("conflict-request-permission-");
     const conflictWording = conflict?.evidence.slice(0, 2).map(({ quote }) => `“${quote.trim().slice(0, 75)}”`).join(" or ");
+    if (row.semanticAudit?.verdict === "not_verified" && !conflict) return {
+      title: `${categoryLabel[row.category]} · ${plainDescription(row)}`,
+      severity: impact[row.category], explanation: row.semanticAudit.explanation,
+      requirementIds: [row.id], action: pendingIds.has(row.id)
+        ? pending.has(row.id) ? "Retry verification of the recorded answer." : "Retry semantic verification from the workspace."
+        : row.question.trim() || `Could you confirm this project detail: ${plainDescription(row).replace(/[.!?]+$/, "")}?`,
+    };
     if (isSemanticallyRejected(row.semanticAudit) && !conflict) return {
       title: `${categoryLabel[row.category]} · ${plainDescription(row)}`,
       severity: impact[row.category],
@@ -481,10 +699,12 @@ export function deriveAnalysis(snapshot: AnalysisSnapshot, state = "") {
     const disputed = row.reviewReason?.includes("contradiction");
     return {
       title: `${categoryLabel[row.category]} · ${plainDescription(row)}`,
-      severity: disputed ? "high" : impact[row.category],
+      severity: disputed || permissionConflict ? "high" : impact[row.category],
       explanation: disputed ? row.reviewReason! : decisionRisk(row),
       requirementIds: [row.id],
-      action: conflictWording ? `Which commitment applies: ${conflictWording}?` :
+      action: permissionConflict
+        ? permissionConflictQuestion(conflict?.evidence ?? []) ?? "Which role should be permitted to perform this action?"
+        : conflictWording ? `Which commitment applies: ${conflictWording}?` :
         row.question.trim() || (usabilityDecision(row)
           ? "Which user tasks should be easy to complete, and how will you evaluate them?"
           : `Could you confirm this project detail: ${plainDescription(row).replace(/[.!?]+$/, "")}?`),
@@ -492,11 +712,17 @@ export function deriveAnalysis(snapshot: AnalysisSnapshot, state = "") {
   }).sort((a, b) => priority[a.severity] - priority[b.severity]);
   const questions: ClientQuestion[] = [];
   const seenQuestions = new Set<string>();
+  const openPlanning = new Set(unresolved.filter((row) => row.status === "missing" && current(row)).flatMap(planningDecisionTopics));
   for (const risk of risks) {
     const row = unresolved.find(({ id }) => id === risk.requirementIds[0])!;
-    if (isSemanticallyRejected(row.semanticAudit) &&
-      !snapshot.conflicts.some(({ requirementIds }) => requirementIds.includes(row.id))) continue;
-    let text = risk.action;
+    if (pendingIds.has(row.id)) continue;
+    const disputed = snapshot.conflicts.some(({ requirementIds }) => requirementIds.includes(row.id));
+    if (!disputed && isSemanticallyRejected(row.semanticAudit) && !row.contextual) continue;
+    const planning = planningDecisionTopics(row);
+    if (!disputed && row.status === "unclear" && planning.length && planning.every((topic) => openPlanning.has(topic))) continue;
+    let text = row.contextual && isSemanticallyRejected(row.semanticAudit)
+      ? snapshot.clarifications.findLast(({ interpretedRequirementId }) => interpretedRequirementId === row.id)?.question ?? risk.action
+      : risk.action;
     if (seenQuestions.has(normalise(text)) && row.category === "design") {
       text = `For ${row.description.replace(/[.!?]+$/, "")}, ${text.charAt(0).toLowerCase()}${text.slice(1)}`;
     }
@@ -505,43 +731,52 @@ export function deriveAnalysis(snapshot: AnalysisSnapshot, state = "") {
     seenQuestions.add(fingerprint);
     questions.push({ id: questionId(row.key), text, priority: risk.severity, status: "open", requirementId: row.id });
   }
-  const clarifications = snapshot.clarifications.map((answer) => answer.outcome === "resolved" &&
-    snapshot.resolved.some((question) => question.id === answer.questionId &&
+  const pendingAnswers = new Set([...pending.values()].map(({ answer }) => answer.id));
+  for (const { question } of pending.values()) questions.push({ ...question, status: "verification_pending" });
+  const clarifications = snapshot.clarifications.map((answer) => {
+    if (pendingAnswers.has(answer.id)) return { ...answer, outcome: "pending_verification" as const };
+    return answer.outcome === "resolved" && snapshot.resolved.some((question) => question.id === answer.questionId &&
       requirements.some((row) => row.id === question.requirementId && isSemanticallyRejected(row.semanticAudit)))
-    ? { ...answer, outcome: "review" as const } : answer);
+      ? { ...answer, outcome: "review" as const } : answer;
+  });
   questions.push(...snapshot.resolved.filter(({ requirementId }) => confirmed.some(({ id }) => id === requirementId)));
 
   const checklistSeen = new Set<string>();
   const deliverables = confirmed.flatMap((row) => {
     const description = supportedText(row);
     const fingerprint = normalise(description);
-    if (row.intent !== "required" || !deliverableCategories.includes(row.category) || !description || checklistSeen.has(fingerprint)) return [];
+    if (row.intent !== "required" || !(deliverableCategories.includes(row.category) || row.category === "acceptance") || !description || checklistSeen.has(fingerprint)) return [];
     checklistSeen.add(fingerprint);
-    return [{ id: `deliverable-${row.key}`, description, requirementId: row.id, evidence: row.evidence, completed: false }];
+    return [{ id: `deliverable-${row.key}`, description, requirementId: row.id, evidence: row.evidence.slice(0, row.currentEvidenceCount ?? row.evidence.length), completed: false,
+      ...(row.category === "acceptance" && { qualityCheck: true as const }) }];
   });
 
   const weight = (row: Requirement) => 3 - priority[impact[row.category]];
-  const totalWeight = snapshot.requirements.reduce((total, row) => total + weight(row), 0);
-  const confirmedWeight = confirmed.reduce((total, row) => total + weight(row), 0);
+  const totalWeight = snapshot.requirements.filter(current).reduce((total, row) => total + weight(row), 0);
+  const confirmedWeight = confirmed.filter(current).reduce((total, row) => total + weight(row), 0);
+  const pendingVerification = unresolved.filter((row) => current(row) && pendingIds.has(row.id)).length;
   const readiness = {
     percentage: totalWeight ? Math.round(100 * confirmedWeight / totalWeight) : 0,
     confirmed: confirmed.length,
-    unclear: unresolved.filter(({ status }) => status === "unclear").length,
+    unclear: unresolved.filter((row) => row.status === "unclear" && !(current(row) && pendingIds.has(row.id))).length,
     missing: unresolved.filter(({ status }) => status === "missing").length,
+    ...(pendingVerification > 0 && { pendingVerification }),
     reasons: risks.slice(0, 4).map(({ title }) => title),
     actions: questions.filter(({ status }) => status === "open").slice(0, 3).map(({ text }) => text),
   };
-  const dependencyReport = inspectDependencies(buildDependencyGraph(requirements));
+  const dependencyReport = inspectDependencies(buildDependencyGraph(requirements, pendingIds));
   const dependencies = dependencyReport?.graph ?? null;
-  const markdown = buildBrief(snapshot.title, snapshot.requirements, deliverables.map(({ description }) => description), snapshot.conflicts, snapshot.summary)
+  const markdown = buildBrief(snapshot.title, snapshot.requirements, deliverables.filter(({ qualityCheck }) => !qualityCheck).map(({ description }) => deliverableLabel(description)),
+    snapshot.conflicts, snapshot.summary, deliverables.filter(({ qualityCheck }) => qualityCheck).map(({ description }) => description), pendingIds)
     + dependencySummary(dependencyReport);
   return { ...snapshot, clarifications, risks, questions, deliverables, readiness, dependencies, brief: { title: snapshot.title, markdown }, state };
 }
 
 const markdownText = (text: string) => text.replace(/[\t\r\n]+/g, " ").replace(/[\\<>&`*_\[\]]/g, "\\$&");
 
-export function buildBrief(title: string, requirements: Requirement[], deliverables: string[], conflicts: Conflict[], summary = "") {
-  const confirmed = requirements.filter(({ status, intent }) => status === "confirmed" && intent !== "optional" && intent !== "future");
+export function buildBrief(title: string, requirements: Requirement[], deliverables: string[], conflicts: Conflict[], summary = "", qualityChecks: string[] = [], pendingVerification: ReadonlySet<string> = new Set()) {
+  const confirmed = requirements.filter(({ status, intent, semanticAudit }) => status === "confirmed" &&
+    (!semanticAudit || semanticAudit.verdict === "supported") && intent !== "optional" && intent !== "future");
   const section = (heading: string, lines: string[]) =>
     [`## ${heading}`, "", ...(lines.length ? lines.map((line) => `- ${markdownText(line)}`) : ["To be confirmed." ]), ""];
   const confirmedFor = (category: Category) => [
@@ -554,7 +789,7 @@ export function buildBrief(title: string, requirements: Requirement[], deliverab
     `# ${markdownText(title)}`, "", "AI-assisted working draft for human review.", "",
     ...section("Project overview", summary ? [summary] : confirmedFor("scope")),
     ...section("Project objective", confirmedFor("objective")),
-    ...section("Confirmed requirements", confirmed.map(supportedText)),
+    ...section("Confirmed requirements", [...new Set(confirmed.map(supportedText))]),
     "## Deliverables", "", ...(deliverables.length ? deliverables.map((line) => `- [ ] ${markdownText(line)}`) : ["To be confirmed."]), "",
     ...section("Features", confirmedFor("features")),
     ...(requirements.some(({ intent, status }) => intent === "optional" && status === "confirmed") ?
@@ -567,9 +802,10 @@ export function buildBrief(title: string, requirements: Requirement[], deliverab
     ...section("Budget", confirmedFor("budget")),
     ...section("Timeline", confirmedFor("timeline")),
     ...section("Responsibilities", [...confirmedFor("responsibilities"), ...confirmedFor("hosting"), ...confirmedFor("revisions")]),
-    ...section("Acceptance criteria", confirmedFor("acceptance")),
+    ...(qualityChecks.length ? ["## Acceptance criteria", "", ...qualityChecks.map((line) => `- [ ] ${markdownText(line)}`), ""]
+      : section("Acceptance criteria", confirmedFor("acceptance"))),
     "## Unresolved decisions", "",
-    ...requirements.filter(({ status, semanticAudit }) => status !== "confirmed" && !isSemanticallyRejected(semanticAudit)).map((row) => `- To be confirmed · ${markdownText(plainDescription(row))}`),
+    ...requirements.filter((row) => row.status !== "confirmed" && !isNonCurrentScope(row) && !isSemanticallyRejected(row.semanticAudit)).map((row) => `- ${pendingVerification.has(row.id) ? "Verification pending" : "To be confirmed"} · ${markdownText(plainDescription(row))}`),
     ...requirements.filter(({ semanticAudit }) => isSemanticallyRejected(semanticAudit)).map(
       (row) => `- Extraction needs review · ${markdownText(row.semanticAudit!.explanation)}`),
     ...(requirements.some(({ semanticAudit }) => semanticAudit?.verdict === "not_verified")

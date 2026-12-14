@@ -93,11 +93,20 @@ describe("Groq configuration and production routes", () => {
     vi.stubEnv("GROQ_API_KEY", groq.GROQ_API_KEY);
     vi.stubEnv("GROQ_MODEL", undefined);
     vi.stubEnv("BRIEFREADY_STATE_SECRET", undefined);
+    const supportedAudit: typeof fetch = async (_url, options) => {
+      const { messages } = JSON.parse(String(options?.body));
+      const { decisions } = JSON.parse(messages[1].content) as { decisions: { id: string }[] };
+      return upstream({ decisions: decisions.map(({ id }) => ({
+        id, verdict: "supported", issue: "none", explanation: "Supported by the fixture.", evidence: [0],
+      })) });
+    };
     const fetchMock = vi.fn<typeof fetch>()
       .mockImplementationOnce(async () => upstream(websiteExtraction))
-      .mockImplementationOnce(async () => upstream({ decisions: [] }))
-      .mockImplementationOnce(async () => upstream(launchExtraction))
-      .mockImplementationOnce(async () => upstream({ decisions: [] }));
+      .mockImplementationOnce(supportedAudit)
+      .mockImplementationOnce(async () => upstream({
+        isProjectRequest: launchExtraction.isProjectRequest, decisions: launchExtraction.decisions, conflicts: launchExtraction.conflicts,
+      }))
+      .mockImplementationOnce(supportedAudit);
     vi.stubGlobal("fetch", fetchMock);
 
     const result = analysisSchema.parse(await (await analyse(analyseRequest())).json());
@@ -144,7 +153,8 @@ describe("Groq configuration and production routes", () => {
     const response = await injectedApi(fetchMock).analyse(request({ request: demoRequest.padEnd(MAX_REQUEST, " ") }));
     expect(response.status).toBe(200);
     expect(payload(fetchMock.mock.calls[0]).max_completion_tokens).toBe(4600);
-    expect(payload(fetchMock.mock.calls[1]).max_completion_tokens).toBe(4500);
+    const audit = payload(fetchMock.mock.calls[1]);
+    expect(audit.max_completion_tokens).toBe(600 + JSON.parse(audit.messages[1].content).decisions.length * 140);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });
@@ -174,7 +184,6 @@ describe("Groq failure handling", () => {
   });
 
   it.each([
-    () => upstream({}, "length"),
     () => new Response("private size detail", { status: 413 }),
     () => Response.json({ error: { code: "context_length_exceeded" } }, { status: 400 }),
   ])("returns an actionable token-limit error in one attempt", async (makeResponse) => {
@@ -182,6 +191,13 @@ describe("Groq failure handling", () => {
     const response = await injectedApi(fetchMock).analyse(analyseRequest());
     expect(response.status).toBe(422);
     expect((await response.json()).error).toMatchObject({ code: "provider_token_limit", retryable: false });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("distinguishes truncated output from a context limit without retrying", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(upstream(null, "length"));
+    const response = await injectedApi(fetchMock).analyse(analyseRequest());
+    expect(await response.json()).toMatchObject({ error: { code: "provider_truncated", retryable: false } });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 

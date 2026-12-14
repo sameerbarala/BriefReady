@@ -39,3 +39,7 @@ Requirements, Evidence audit, Questions, Conflicts and History use active eviden
 A repeat of the same single amount or calendar date for an unambiguous signed subject returns an unchanged response. The comparison includes currency and parses supported bare amounts in the context of the approved currency. It does not treat a new ceiling, estimate, allocation or conditional offer as equivalent. The unchanged response does not issue a fresh token, record an unresolved answer, create a version or derive a new graph. Distinct proposals and ambiguous wording continue through clarification. Only genuinely new source evidence can bring an old value back into a pending dispute.
 
 Budget qualifier claims are checked against their enclosing source clause. Comparisons track the financial qualifier independently of proposal and approval status. Existing frozen snapshots retain the content originally recorded. Signed tokens remain stateless, so an older valid token can still reproduce an independent branch.
+
+## Timeline and comparisons
+
+History puts the latest immutable snapshot first. Compare any two versions to see readiness, requirement, conflict, question and activity changes. On mobile each comparison row stacks its before and after values with the version shown on each side. Exact quotations open the Evidence inspector with their historical role. [Frontend redesign](FRONTEND_REDESIGN.md)

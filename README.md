@@ -2,67 +2,73 @@
 
 **SoloByte · CodeAstra India 2026 · Round 3**
 
-BriefReady helps freelancers and small teams turn a vague client message into an editable project brief. It surfaces open decisions about scope, deadlines, ownership and acceptance before they turn into development assumptions. Clients get focused questions they can answer in plain language.
+BriefReady helps freelancers and small teams turn a vague client message into a reviewable project brief. It makes incomplete requirements, conflicting commitments and blocked work visible before a team agrees to scope, cost or delivery.
 
-- Paste a request without signing in and analyse it with GroqCloud. Review Confirmed, Unclear and Missing decisions alongside the original text.
-- **Evidence verification.** Select a quote to highlight its exact place in the request or a recorded answer. The Evidence audit tab checks whether those words support the full decision and links back to the original text.
-- **Scope-risk prioritisation.** Use the readiness score and ranked risks to see which open decisions could affect scope, schedule or sign-off. Copy prioritised questions and track confirmed deliverables.
-- **Clarification with new evidence.** Review contradictory project budgets or delivery dates side by side. Record a client answer and keep the original evidence, manual edits and checklist state.
-- Copy the editable brief or checklist, download Markdown or print to PDF.
+[Open BriefReady](https://briefready-beta.vercel.app) · [View source on GitHub](https://github.com/sameerbarala/BriefReady)
 
-[Open BriefReady](https://briefready-beta.vercel.app) · [View source on GitHub](https://github.com/sameerbarala/BriefReady) · [Production verification and rate limiting](DEPLOYMENT.md)
+## How it works
+
+1. Paste a fictional or redacted client request, or load the travel example, and choose **Analyse Request**.
+2. In **Overview**, review readiness, risks and checklist progress. Filter **Requirements** by classification or category, inspect the **Evidence audit**, and select a quote to open the original wording.
+3. In **Dependencies**, switch between the graph and list to see which decisions block work. Use **Questions** to record plain-language answers and **Conflicts** to resolve competing commitments. Answers stay available as separate sources.
+4. Compare versions in **History**, use **Edit brief**, and update the deliverables checklist. Copy the brief, questions or checklist, download Markdown or JSON project history, or use the browser's print dialog to save the brief as PDF.
+5. Enable **Save this project in this tab** for refresh recovery. Export before closing the tab or clearing saved work.
+
+## The three Round 3 improvements
+
+| Improvement | What it does |
+| --- | --- |
+| [Semantic Evidence Auditor](SEMANTIC_AUDITOR.md) | Assesses whether exact source wording supports a claim's full meaning. Supported, partially supported, unsupported and unverified findings remain inspectable. Failed verification preserves the extraction and can be retried separately. |
+| [Requirement Dependency Engine](DEPENDENCY_ENGINE.md) | Uses a validated directed graph to show ready, blocked and review activities, including indirect blockers. Links questions to affected work and recomputes readiness as decisions resolve. |
+| [Versioned Brief History and Conflict Resolution](VERSION_HISTORY.md) | Records reviewed snapshots, compares decisions, keeps earlier evidence accessible and supports signed choices for competing budgets and dates. Permission corrections retain the history of the earlier wording. |
 
 ## Architecture
 
-The React workspace sends same-origin requests to a Next.js API. The Node.js server calls GroqCloud using structured outputs, validates the response with Zod, checks quotes against the source and derives the risks, questions, checklist and draft. Signed state travels back to the browser for subsequent clarifications. The app uses strict TypeScript, Tailwind CSS and Lucide. There is no database or account requirement. [Architecture](ARCHITECTURE.md)
+One Next.js App Router application uses React, TypeScript, Tailwind CSS and Lucide. Node.js route handlers call the configured AI provider. Zod validates structured responses, and the server checks exact source spans and derives readiness, risks, questions, dependencies and confirmed deliverables from the reviewed state. Signed state supports follow-up requests without a database. [Architecture](ARCHITECTURE.md)
 
 ## Run locally
 
-Use Node.js **22.x** and npm from the repository root.
+Use Node.js **22.x** and the committed lockfile.
 
 ```sh
 npm ci
-cp .env.example .env.local
+test -e .env.local || cp .env.example .env.local
 npm run dev
 ```
 
-Set a GroqCloud API key in `.env.local`, then open `http://localhost:3000/workspace`. Restart the dev server after changing the local environment. The landing example is illustrative. Workspace samples use the live provider.
+Configure the desired provider in `.env.local`, restart the server and open `http://localhost:3000/workspace`. The release checkout is configured locally for Google Gemini. The application default when `LLM_PROVIDER` is omitted is GroqCloud, which the existing public deployment reported at the last health check.
 
-| Variable | Purpose |
+| Variable | Setting |
 | --- | --- |
-| `LLM_PROVIDER` | Defaults to `groq`. `openai` is an explicit alternative |
-| `GROQ_API_KEY` | Required for live GroqCloud analysis |
-| `GROQ_MODEL` | Defaults to `openai/gpt-oss-120b` |
-| `BRIEFREADY_STATE_SECRET` | Required in production, including `npm run start`. Generate a dedicated value privately with `openssl rand -hex 32` |
-| `OPENAI_API_KEY` and `OPENAI_MODEL` | Only for the explicitly selected OpenAI provider |
+| `LLM_PROVIDER` | Set `gemini` for the release configuration. The app also supports explicit `groq` and `openai`. |
+| `GEMINI_API_KEY` | Server-only key from the operator's Gemini Developer API project. |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite`. |
+| `GEMINI_ELIGIBILITY_CONFIRMED` | Set `true` only after checking operator, audience, access and region requirements. Keep local Gemini evaluation bound to loopback. |
+| `BRIEFREADY_STATE_SECRET` | Required in production, including `npm run start`. Preserve an existing 64-hex-character secret, distinct from provider keys. |
+| `LLM_FALLBACK_ENABLED`, `LLM_FALLBACK_PROVIDER` | The current setting is `false`. Optional, separately approved fallback uses `groq` and requires `GROQ_API_KEY`. |
 
-Use the included `.env.example`. Keep keys and the signing secret server-side. `GET /api/health` reports whether the provider and production signing are configured. Actual model access and available quota require a live request. [GroqCloud API keys](https://console.groq.com/keys) · [GroqCloud rate limits](https://console.groq.com/docs/rate-limits)
+See the credential-free [.env.example](.env.example) for quota settings and other provider variables. Keep credentials server-side. `GET /api/health` reports configuration status without contacting the provider. [Vercel configuration and release procedure](DEPLOYMENT.md)
 
-## Verify the release
+## Verify
 
 ```sh
+npm test
 npm run lint
 npm run typecheck
-npm test
 npm run build
 npx playwright install chromium
-npm run test:e2e
+npm run test:e2e -- --workers=2
+git diff --check
 ```
 
-The production build uses Webpack. Playwright starts the compiled app and exercises desktop Chromium and Pixel 7 emulation. The Master Prompt 5.2 clarification patch passed ESLint, TypeScript, the production build and 204 automated tests (188 Vitest and 16 Playwright). Each default suite skipped two opt-in tests. The deployed 5.1 analysis and local 5.2 clarification were verified with distinct synthetic checks. [Verification](TESTING.md) · [Independent judge audit](JUDGE_AUDIT.md)
+Vitest covers domain logic and mocked provider failures. Playwright runs the production build in desktop Chromium and Pixel 7 emulation with fixture-backed API responses. Live provider tests are opt-in and require explicit authorization. See [testing results](TESTING.md) and the [AI reliability runbook](AI_RELIABILITY.md).
 
-## Responsible AI and privacy
+## Privacy and limits
 
-The configured provider may receive the request and clarification history during extraction and semantic verification. GroqCloud is the default and its data terms apply. Remove unnecessary confidential details before submitting. BriefReady does not log client text or save it to a database. Select **Save this project in this tab** to retain the working draft, source text, answers, version history and checklist after refresh. Data stays in browser session storage and usually clears when the tab closes. It is never synchronised. Clear saved projects before leaving a shared device.
+The configured provider receives the project or answer text needed for extraction and verification. If fallback is enabled, an eligible failure can send the relevant stage input to GroqCloud. Use fictional or redacted, non-sensitive business material. Google's unpaid Gemini service can use submitted content and generated responses for product improvement and human review. Hosted Gemini requires controls for the eligible audience and regions. [Gemini terms](https://aistudio.google.com/docs/terms) · [Deployment](DEPLOYMENT.md)
 
-Use the brief as a working draft. Exact quotes can still have the wrong interpretation, relevant decisions can be missed and readiness is a weighted heuristic. Conflict and coverage checks recognise common English wording and date and currency formats. A session accepts up to eight client answers. The public AI endpoints share a per-IP Vercel rate limit, and the provider free-tier quota is shared across the deployment.
+BriefReady keeps project content in the browser and optional session storage. The server handles requests and returns signed state, which is readable by its holder. History exports include source text and answers. Only share exports with the intended recipients. Diagnostics omit request text, raw provider errors and credentials.
 
-The solo participant led product and engineering work with substantial OpenAI Codex assistance. [Development and AI disclosure](AI_DISCLOSURE.md) · [Round 1 comparison](ROUND2_PROGRESS.md)
+Readiness is a heuristic. AI can miss requirements or misinterpret real evidence, and rule-based checks cover common English wording. A session supports up to eight client answers. Provider availability and free-tier quotas are external, and rate limits can affect shared networks. The public link is the existing deployment, with candidate rollout and independently verified live Gemini acceptance pending.
 
-## Round 3
-
-1. **Semantic Evidence Auditor** is implemented in the Round 3 checkout. [Design, limitations and measured evaluation](SEMANTIC_AUDITOR.md)
-2. **Requirement Dependency Engine** shows suggested activities, direct and indirect blockers, and the questions that affect the most work. [Dependency engine](DEPENDENCY_ENGINE.md)
-3. **Versioned Brief History and Conflict Resolution** compares reviewed snapshots and records explicit choices against signed budget and milestone alternatives. [History and storage](VERSION_HISTORY.md)
-
-[Submission and acceptance criteria](ROUND2_SUBMISSION.md)
+The solo participant led product and engineering work with substantial OpenAI Codex assistance. [AI disclosure](AI_DISCLOSURE.md) · [Round 3 progress](ROUND3_PROGRESS.md)

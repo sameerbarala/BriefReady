@@ -18,7 +18,7 @@ async function fixtureProvider(page: Page, failFirst = false, initial = websiteE
     guard: () => {},
     provider: () => ({ audit, extract: async (messages) => {
       calls += 1;
-      if (failFirst && calls === 1) throw new AppError("provider_failure", 502, "The analysis provider is temporarily unavailable.");
+      if (failFirst && calls <= 2) throw new AppError("provider_failure", 502, "The analysis provider is temporarily unavailable.", true);
       const targetKey = JSON.parse(messages[1].content).clarificationContext?.targetKey;
       return targetKey ? typeof clarification === "function" ? clarification(targetKey) : clarification : initial;
     } }),
@@ -247,7 +247,8 @@ test("keeps the workspace usable when semantic verification fails", async ({ pag
   await analyse(page);
   await page.getByRole("tab", { name: "Evidence audit" }).click();
   await page.getByRole("button", { name: /^Not verified / }).click();
-  await expect(page.getByText("Semantic verification was unavailable. Review the original source.").first()).toBeVisible();
+  await expect(page.getByText("Semantic verification is pending. The extracted requirements have been retained.").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Retry request verification" })).toBeEnabled();
   await page.getByRole("tab", { name: "Edit brief" }).click();
   await expect(page.getByLabel("Brief Markdown")).toHaveValue(/could not be semantically verified/i);
 });
@@ -292,9 +293,17 @@ test("inspects graph nodes and answers a dependency question without losing work
   await expect(editor).toHaveValue(/Dependency summary[\s\S]*Build form interface · Blocked/);
   await editor.fill("# Manual delivery notes");
   await page.getByRole("tab", { name: "Dependencies" }).click();
+  const priorities = page.getByRole("region", { name: "Start with these client questions" });
+  const fieldsQuestion = priorities.getByText(/which form fields|what information should the form collect/i);
+  await expect(fieldsQuestion).toBeVisible();
+  await expect(priorities.getByText(/activities depend on this answer/).first()).toBeVisible();
+  await expect(page.getByText("Known decisions are settled. Earlier work may still need to finish.").first()).toBeVisible();
   await page.getByLabel("Jump to a node").selectOption("activity:form-integration-test");
   const detail = page.getByRole("region", { name: "Selected node details" });
   await expect(detail.getByRole("heading", { name: "Indirect blockers" })).toBeVisible();
+  await expect(detail.locator(".dependency-path").filter({ hasText: /Form fields.*Build form interface.*Test the enquiry workflow/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "What comes first" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "What depends on this" })).toBeVisible();
   await expect(detail.getByText(/Inferred · This activity follows/).first()).toBeVisible();
   await page.getByRole("button", { name: "List", exact: true }).click();
   const activities = page.getByRole("list", { name: "Activities" });
@@ -309,6 +318,7 @@ test("inspects graph nodes and answers a dependency question without losing work
   await page.getByRole("tab", { name: "Dependencies" }).click();
   await page.getByRole("button", { name: "List", exact: true }).click();
   await expect(activities.getByRole("button", { name: /Build form interface Ready/ })).toBeVisible();
+  await expect(fieldsQuestion).toHaveCount(0);
   await expect(activities.getByRole("button", { name: /Build form submission Blocked/ })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
   await page.getByRole("tab", { name: "Evidence audit" }).click();
@@ -408,4 +418,46 @@ test("retires the duplicate travel destination after two client answers", async 
   expect(markdown).toContain("enquiries@example.com");
   expect(markdown).toContain("Test the enquiry workflow · Ready");
   expect(markdown).not.toContain("Destination for booking form submissions");
+});
+
+test("cooldown prevents duplicate submission and preserves the project after failed clarification", async ({ page }) => {
+  await fixtureProvider(page);
+  await analyse(page);
+  await page.getByRole("tab", { name: "Edit brief" }).click();
+  await page.getByRole("textbox", { name: "Brief Markdown" }).fill("# Manual draft");
+  await page.getByRole("tab", { name: "Checklist", exact: true }).click();
+  await page.getByRole("checkbox", { name: "five-page website" }).check();
+  await page.getByRole("tab", { name: "Questions", exact: true }).click();
+  await page.locator("article.question").filter({ hasText: "What date should the website launch?" })
+    .getByRole("button", { name: "Add client answer" }).click();
+  const answer = page.getByLabel("Client answer", { exact: true });
+  await answer.fill(launchAnswer);
+  let submissions = 0;
+  await page.route("**/api/clarify", async (route) => {
+    submissions++;
+    if (submissions > 1) return route.fallback();
+    await route.fulfill({ status: 429, headers: { "Retry-After": "529" }, json: {
+      error: { code: "provider_rate_limit", message: "The analysis provider reached a usage limit.", retryable: true },
+    } });
+  });
+  await page.clock.install();
+  const update = page.getByRole("button", { name: "Update brief" });
+  await update.evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
+  await expect(page.getByRole("timer")).toHaveText("Try again in 8m 49s.");
+  const retry = page.getByRole("button", { name: "Retry", exact: true });
+  await expect(retry).toBeDisabled();
+  await expect(update).toBeDisabled();
+  await expect(answer).toHaveValue(launchAnswer);
+  expect(submissions).toBe(1);
+  await page.getByRole("tab", { name: "Checklist", exact: true }).click();
+  await expect(page.getByRole("checkbox", { name: "five-page website" })).toBeChecked();
+  await page.getByRole("tab", { name: "History" }).click();
+  await expect(page.getByText(/Only one version/i)).toBeVisible();
+  await page.getByRole("tab", { name: "Edit brief" }).click();
+  await expect(page.getByRole("textbox", { name: "Brief Markdown" })).toHaveValue("# Manual draft");
+  await page.clock.fastForward(529_000);
+  await expect(retry).toBeEnabled();
+  await retry.click();
+  await expect(page.getByRole("status").filter({ hasText: "Decision resolved" })).toBeVisible();
+  expect(submissions).toBe(2);
 });

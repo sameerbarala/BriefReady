@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { initialSnapshot } from "../lib/analysis";
+import { shopExtraction, shopRequest } from "./clarification-fixtures";
 import { analysisSchema } from "../lib/models";
 import { createApi } from "../lib/server/api";
 import { AppError } from "../lib/server/errors";
@@ -93,10 +94,11 @@ describe("semantic evidence audit", () => {
   });
 
   it("preserves the draft on a provider rate limit without exposing raw errors", async () => {
-    const audit = vi.fn(async () => { throw new AppError("provider_rate_limit", 429, "PRIVATE"); });
+    const audit = vi.fn(async () => { throw new AppError("provider_rate_limit", 429, "PRIVATE", true, 529); });
     const api = createApi({ guard: () => {}, secret: () => secret, provider: () => ({ extract: async () => websiteExtraction, audit }) });
     const response = await api.analyse(request({ request: demoRequest }));
     expect(response.status).toBe(200);
+    expect(response.headers.get("retry-after")).toBe("529");
     const body = await response.text();
     expect(body).not.toContain("PRIVATE");
     const result = analysisSchema.parse(JSON.parse(body));
@@ -149,3 +151,32 @@ describe("semantic evidence audit", () => {
     expect(result.clarifications[0].outcome).toBe("resolved");
   });
 });
+
+it.each(["unchanged", "wording", "intent", "source", "free-form"] as const)(
+  "checks audit reuse when the evidence context is %s", async (change) => {
+    const base = initialSnapshot(shopExtraction, { ...source, text: shopRequest });
+    const budget = base.requirements.find(({ category }) => category === "budget")!;
+    const audited = vi.fn(async (messages: AuditMessages) => verdicts(messages));
+    const provider = { extract: async () => shopExtraction, audit: audited };
+    const signal = new AbortController().signal;
+    const prior = await auditSnapshot(base, provider, signal);
+    const retained = prior.requirements.find(({ semanticAudit, category }) =>
+      category !== "budget" && semanticAudit?.verdict === "supported")!;
+    expect(retained).toBeDefined();
+    audited.mockClear();
+    const text = change === "free-form" ? "60000. The earlier website scope is no longer approved." : "60000";
+    const answerSource = { id: "answer-1", kind: "clarification" as const, questionId: `question-${budget.key}`, text };
+    const result = await auditSnapshot({
+      ...prior,
+      sources: [...prior.sources.map((item) => change === "source" ? { ...item, text: item.text + " Other terms have changed." } : item), answerSource],
+      clarifications: [{ ...answerSource, question: "What is the approved budget?", outcome: "resolved" }],
+      requirements: prior.requirements.map((row) => row.id === retained.id
+        ? { ...row, ...(change === "wording" && { description: row.description + " with additional options" }),
+          ...(change === "intent" && { intent: "optional" as const }) } : row),
+    }, provider, signal, prior);
+    const included = audited.mock.calls.some(([messages]) =>
+      JSON.parse(messages[1].content).decisions.some(({ id }: { id: string }) => id === retained.id));
+    expect(included).toBe(change !== "unchanged");
+    expect(result.requirements.find(({ id }) => id === retained.id)?.semanticAudit?.verdict).toBe("supported");
+  },
+);

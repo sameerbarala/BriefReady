@@ -1,9 +1,10 @@
 import { deriveAnalysis, type AnalysisSnapshot } from "./analysis";
+import { exactSpan } from "./coverage";
 import { sameCommitment } from "./commitment-answer";
 import { adjudicableCommitment, respectsBudgetCeiling, sourceConflict } from "./commitments";
 import { sameSpan } from "./commitment-evidence";
-import { combineEvidence, decisionTopic } from "./decisions";
-import { isSemanticallyRejected, type Conflict, type Requirement } from "./models";
+import { combineEvidence, dateMentions, datesDisagree, decisionTopic } from "./decisions";
+import { isSemanticallyRejected, type ClientQuestion, type Conflict, type Requirement, type Source } from "./models";
 
 function alternatives(snapshot: AnalysisSnapshot, conflict: Conflict, row: Requirement) {
   if (!conflict.id.startsWith(sourceConflict) || conflict.requirementIds.length !== 1) return [];
@@ -66,4 +67,37 @@ export function resolveConflict(snapshot: AnalysisSnapshot, input: ReturnType<ty
       reason: input.action === "reject" ? "Reviewer retained the prior commitment." : "Reviewer selected this source-backed commitment.",
     }],
   } satisfies AnalysisSnapshot;
+}
+
+export function explicitCommitmentSelection(snapshot: AnalysisSnapshot, target: Requirement, source: Source, question: ClientQuestion) {
+  const text = source.text.trim();
+  if (!["budget", "timeline"].includes(target.category) || /[?;\n]|\b(?:not|instead|rather|or)\b/i.test(text)) return;
+  const choices = conflictChoices(snapshot).filter(({ decisionId }) => decisionId === target.id);
+  if (!choices.length) return;
+  const conflict = snapshot.conflicts.find(({ id }) => id === choices[0].conflictId)!;
+  const candidates = alternatives(snapshot, conflict, target);
+  const units = new Set(candidates.flatMap(({ parsed }) => parsed.values.map((value) => "unit" in value ? value.unit : undefined)));
+  const span = exactSpan(source, text, source.text.indexOf(text));
+  if (!span) return;
+  const answer = adjudicableCommitment(target, span, [source], false, { unit: units.size === 1 ? [...units][0] : undefined });
+  const value = text.replace(/^(?:please )?use\s+/i, "").replace(/[.!]$/, "");
+  const shortDate = target.category === "timeline" && dateMentions(value).find((date) => date.quote === value && date.year === null);
+  const ordinal = /^(?:the\s+)?(first|second)(?:\s+(?:option|alternative|one))?$/i.exec(value)?.[1].toLowerCase();
+  const visibleOrdinal = ordinal && question.text.startsWith("Which commitment applies:") && candidates.length === 2 &&
+    candidates.every(({ index }, position) => index === position) ? (ordinal === "first" ? 0 : 1) : undefined;
+  const matching = candidates.filter(({ index, parsed }) => {
+    if (visibleOrdinal !== undefined) return index === visibleOrdinal;
+    if (answer) return sameCommitment(answer.values, parsed.values);
+    return shortDate && parsed.values.length === 1 && !("unit" in parsed.values[0]) && !datesDisagree(shortDate, parsed.values[0]);
+  });
+  if (matching.length !== 1) return;
+  const choice = choices.find(({ alternative }) => alternative === matching[0].index);
+  const next = choice && resolveConflict(snapshot, choice);
+  if (!next) return;
+  return { ...next, requirements: next.requirements.map((row) => row.id === target.id
+    ? { ...row, evidence: combineEvidence([row.evidence[0], span, ...row.evidence]), currentEvidenceCount: 2,
+      commitmentDisplay: row.commitmentDisplay ?? row.evidence[0].quote.slice(0, 100) } : row),
+    sources: [...next.sources, source], clarifications: [...next.clarifications, {
+    ...source, kind: "clarification" as const, questionId: question.id, question: question.text, outcome: "resolved" as const,
+  }] };
 }

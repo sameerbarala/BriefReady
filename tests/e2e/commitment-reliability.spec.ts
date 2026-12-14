@@ -12,7 +12,7 @@ const fields = "The booking enquiry form must collect the customer's name and em
 const recipient = "All booking enquiries must be sent to enquiries@example.com.";
 
 async function fixture(page: Page) {
-  let failed = false;
+  let failures = 0;
   let resolutionRequests = 0;
   const api = createApi({ secret: () => "commitment-browser-test", guard: () => {}, provider: () => ({
     audit: auditSupported,
@@ -20,9 +20,9 @@ async function fixture(page: Page) {
       const { clarificationContext, sources } = JSON.parse(messages[1].content);
       if (!clarificationContext) return versionInitial;
       const latest = sources.at(-1);
-      if (latest.text === fields && !failed) {
-        failed = true;
-        throw new AppError("provider_failure", 502, "The analysis provider is temporarily unavailable.");
+      if (latest.text === fields && failures < 2) {
+        failures++;
+        throw new AppError("provider_failure", 502, "The analysis provider is temporarily unavailable.", true);
       }
       if (latest.text === fields || latest.text === recipient) return extraction([
         decision(clarificationContext.targetKey, latest.text === fields ? "features" : "integrations",
@@ -113,9 +113,10 @@ test("accepts and rejects sequential proposals and preserves evidence, dependenc
   await answer(/what.*(?:fields|collect|information)/i, fields);
   await expect(page.getByRole("main").getByRole("alert")).toContainText("temporarily unavailable");
   await page.getByRole("button", { name: "Retry", exact: true }).click();
-  await expect(page.getByText(fields, { exact: true })).toBeVisible();
+  const questionPanel = page.getByRole("tabpanel", { name: "Questions" });
+  await expect(questionPanel.getByText(fields, { exact: true })).toBeVisible();
   await answer(/where.*(?:sent|submit|send|go)/i, recipient);
-  await expect(page.getByText(recipient, { exact: true })).toBeVisible();
+  await expect(questionPanel.getByText(recipient, { exact: true })).toBeVisible();
   await tab(page, "Dependencies").click();
   await page.getByRole("button", { name: "List", exact: true }).click();
   await expect(page.getByRole("button", { name: /Build form submission.*Ready/i })).toBeVisible();

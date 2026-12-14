@@ -1,5 +1,5 @@
 import { budgetMeaning } from "./budget-meaning";
-import { answerCommitment, inferBudgetCurrency, sameCommitment } from "./commitment-answer";
+import { answerCommitment, currencyCode, currencyToken, inferBudgetCurrency, sameCommitment, type CommitmentAnswer } from "./commitment-answer";
 import { clauses, evidenceConcern, exactSpan, isBudgetMaximum, isInstructionEvidence } from "./coverage";
 import { combineEvidence, dateMentions, datesDisagree, decisionTopic, timelineTopic } from "./decisions";
 import type { Conflict, Evidence, Requirement, Source } from "./models";
@@ -14,7 +14,7 @@ type Group = { topic: Topic; statements: Statement[]; active: Statement[]; confl
 const budgetTopic: Topic = { id: "project-budget", category: "budget", title: "Project budget" };
 const budgetLabel = /\b(?:(?:final|total|overall|initial|previous|original|updated|revised)\s+)?(?:project\s+)?budget\b/i;
 const allocatedBudget = /\b(?:hosting|support|maintenance|design|development|testing|advertising|marketing|licensing|travel|monthly|annual|per[- ]\w+|phase\s+\w+)\s+(?:(?:project\s+)?budget)\b|\bbudget\s+for\s+(?!the\s+(?:whole|full|entire)\s+project)/i;
-const currency = /(?:[₹$€£]|\b(?:INR|USD|EUR|GBP|Rs\.?))\s*(\d+(?:,\d{2,3})*(?:\.\d{1,2})?)(?!\d|[,.]\d|\s*(?:k\b|lakh\b|crore\b|million\b|thousand\b))/gi;
+const currency = new RegExp(`(?<![a-z])(${currencyToken})\\s*(\\d+(?:,\\d{2,3})*(?:\\.\\d{1,2})?)(?!\\d|[,.]\\d|\\s*(?:k\\b|lakh\\b|crore\\b|million\\b|thousand\\b))`, "gi");
 const allocationDetails = /\b(?:including|of which|out of which|with)\b(?=[^;.!?]*(?:hosting|support|maintenance|design|development|testing|advertising|licensing|allocated|set aside))/i;
 const alternative = /\b(?:or|between|range|around|about|roughly|approximately|up to|at least)\b|[–—]|\d\s*-\s*(?:[₹$€£]|\d)/i;
 const revision = /\b(?:revis(?:ed|ion)|chang(?:ed|ing)|mov(?:ed|ing)|reschedul(?:ed|ing)|correct(?:ed|ion)|updated|instead of|rather than|now|new date)\b/i;
@@ -23,12 +23,12 @@ const reverseTransition = /\b(?:instead of|rather than)\b/i;
 const uncertainWording = /\b(?:maybe|might|could|possibly|tentative(?:ly)?|proposed|estimate[ds]?|would|if|unless|depending|subject to|not|never|wrong|incorrect|reject\w*|disput\w*|unconfirmed|unclear|tbd|to be (?:confirmed|agreed|decided)|preferred|prefer|suggest\w*|example|option(?:al)?|aspirational)\b/i;
 
 function amounts(text: string): Mention[] {
-  return [...text.matchAll(currency)].map((match) => {
-    const unit = match[0].slice(0, match[0].indexOf(match[1])).trim().toUpperCase().replace(/\.$/, "");
-    const units: Record<string, string> = { "₹": "INR", RS: "INR", "$": "USD", "€": "EUR", "£": "GBP" };
-    const [whole, fraction] = match[1].replaceAll(",", "").split(".");
-    return { value: { amount: `${units[unit] ?? unit}:${whole.replace(/^0+(?=\d)/, "")}.${(fraction ?? "").padEnd(2, "0")}` },
-      start: match.index, end: match.index + match[0].length };
+  return [...text.matchAll(currency)].flatMap((match) => {
+    const unit = currencyCode(match[1]);
+    if (!unit || !/[₹$€£]/.test(match[1]) && !/^(?:INR|USD|EUR|GBP|Rs\.?)$/i.test(match[1]) && match[1] !== match[1].toUpperCase()) return [];
+    const [whole, fraction] = match[2].replaceAll(",", "").split(".");
+    return [{ value: { amount: `${unit}:${whole.replace(/^0+(?=\d)/, "")}.${(fraction ?? "").padEnd(2, "0")}` },
+      start: match.index, end: match.index + match[0].length }];
   });
 }
 
@@ -264,7 +264,7 @@ export function isEquivalentCommitment(row: Requirement, sources: Source[], answ
   return Boolean(supplied && effective && sameCommitment(supplied.values, effective.values));
 }
 
-export function adjudicableCommitment(row: Requirement, span: Evidence, sources: Source[], proposed = false) {
+export function adjudicableCommitment(row: Requirement, span: Evidence, sources: Source[], proposed = false, currencyContext?: { unit?: string }) {
   const origin = sources.find(({ id }) => id === span.sourceId);
   if (!origin || origin.text.slice(span.start, span.end) !== span.quote || isInstructionEvidence(span, origin) ||
       /^\s*(?:\?|(?:but\s+|however\s+|,\s*)?(?:only if|if|unless|provided that|subject to)\b)/i
@@ -283,14 +283,14 @@ export function adjudicableCommitment(row: Requirement, span: Evidence, sources:
   // Prior inactive values may have other currencies. Only the active quote or its
   // normalized display can supply the default for a bare new amount.
   const context = row.evidence[0];
-  const inferred = inferBudgetCurrency(context && row.commitmentDisplay
+  const inferred = currencyContext ? currencyContext.unit : inferBudgetCurrency(context && row.commitmentDisplay
     ? [{ ...context, quote: row.commitmentDisplay }] : context ? [context] : []);
   const parsed = answerCommitment(supplied, [{ text: neutral, start: 0 }],
     topic, true, inferred).current;
   return parsed && { ...parsed, evidence: span, display: parsed.display ?? (proposal ? neutral : undefined) };
 }
 
-export function respectsBudgetCeiling(selected: NonNullable<ReturnType<typeof adjudicableCommitment>>, rows: Requirement[]) {
+export function respectsBudgetCeiling(selected: Pick<CommitmentAnswer, "values">, rows: Requirement[]) {
   const value = selected.values.at(-1);
   if (!value || !("unit" in value)) return true;
   return !rows.some((row) => {
@@ -328,7 +328,7 @@ export function resolveSourceConflicts(
     if (sourceDispute) {
       topics.add(topic.id);
       handled.push(...sourceDispute.evidence, ...evidence);
-      if (!current) continue;
+      if (!current || !respectsBudgetCeiling(current, allRows)) continue;
       const priorAttempts = new Set(sources.filter((item) => item.questionId === `question-${row.key}`).map(({ id }) => id));
       for (const conflict of conflicts) {
         const linkedElsewhere = conflict.requirementIds.some((id) => id !== row.id && allRows.some((other) => other.id === id));
