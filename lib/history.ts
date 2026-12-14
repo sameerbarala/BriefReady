@@ -1,7 +1,7 @@
 import { budgetQualifier } from "./budget-meaning";
 import { dependencyGraphSchema, inspectDependencies } from "./dependency-graph";
 import { z } from "zod";
-import { analysisSchema, sourceSchema, type AnalysisResult, type Requirement } from "./models";
+import { analysisSchema, MAX_CLARIFICATIONS, sourceSchema, type AnalysisResult, type Requirement } from "./models";
 
 export const STORAGE_KEY = "briefready:project";
 export const MAX_REVISIONS = 50;
@@ -15,11 +15,11 @@ const parseSnapshot = snapshotSchema.strip();
 const revisionSchema = z.strictObject({
   id: z.uuid(), number: z.number().int().positive(), parentId: z.uuid().nullable(),
   created: z.iso.datetime(), origin: z.enum(["Initial analysis", "Client clarification", "Request verification", "Answer verification", "Conflict accepted", "Conflict rejected"]),
-  snapshot: snapshotSchema, sourceIds: z.array(z.string()).max(9),
+  snapshot: snapshotSchema, sourceIds: z.array(z.string()).max(MAX_CLARIFICATIONS + 1),
   answerId: z.string().regex(/^answer-\d+$/).optional(), draft: draftSchema, done: z.array(z.string()).max(300),
 });
 const historySchema = z.strictObject({
-  projectId: z.uuid(), sources: z.array(sourceSchema).max(9),
+  projectId: z.uuid(), sources: z.array(sourceSchema).max(MAX_CLARIFICATIONS + 1),
   latestRevisionId: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   revisions: z.array(revisionSchema).min(1).max(MAX_REVISIONS),
 }).superRefine(({ revisions, sources }, ctx) => {

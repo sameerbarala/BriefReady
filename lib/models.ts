@@ -3,7 +3,7 @@ import { dependencyGraphSchema } from "./dependency-graph";
 
 export const MAX_REQUEST = 12_000;
 export const MAX_ANSWER = 2_000;
-export const MAX_CLARIFICATIONS = 8;
+export const MAX_CLARIFICATIONS = 30;
 export const categories = [
   "scope", "objective", "deliverables", "features", "design", "constraints", "timeline",
   "budget", "responsibilities", "acceptance", "revisions", "integrations", "hosting",
